@@ -1,0 +1,274 @@
+import json
+
+import httpx
+import pytest
+
+from hagglebot.advisor import Briefing, Coach
+from hagglebot.config import Settings
+from hagglebot.domain import Move, Terms
+from hagglebot.engine import Directive
+from hagglebot.guard import check_speech
+from hagglebot.listen import Listener, by_rule
+from hagglebot.llm import Model
+from hagglebot.samples import SAMPLES, couch
+from hagglebot.speech import Speaker, public_text, template
+from hagglebot.table import Table
+
+LISTING, SELLER = couch()
+SATURDAY = {"pickup": "saturday", "handoff": "collect"}
+TONIGHT = {"pickup": "tonight", "handoff": "collect"}
+
+
+def offline():
+    return Model(Settings(llm_base_url="", llm_api_key="", llm_model=""))
+
+
+def fake_model(*replies, seen=None):
+    """A model that answers with the given strings in order."""
+    queue = list(replies)
+
+    def handler(request):
+        if seen is not None:
+            seen.append(request.content.decode())
+        return httpx.Response(200, json={"choices": [{"message": {"content": queue.pop(0)}}]})
+
+    settings = Settings(llm_base_url="https://model.test/v1", llm_api_key="k", llm_model="m")
+    return Model(settings, httpx.MockTransport(handler))
+
+
+def offer(price, options=SATURDAY, alternative=None, role="buyer", remark=""):
+    return Move(
+        role=role,
+        action="offer",
+        terms=Terms(price_minor=price, options=options),
+        alternative=alternative,
+        remark=remark,
+    )
+
+
+# What agents may say
+
+
+@pytest.mark.parametrize(
+    "line, problem",
+    [
+        ("How about $190 on Saturday?", None),
+        ("How about $190 and I'll throw in $20?", "wrong amount"),
+        ("My client would love it on Saturday.", "missing amount"),
+        ("$190, and we have another buyer waiting.", "invented claim"),
+        ("$190, my client also has two other offers.", "invented claim"),
+        ("$190 is the most we can do.", "private language"),
+        ("$190, that's my client's whole budget.", "private language"),
+        ("$190, and it's 9 years old anyway.", "unsupported number"),
+        ("$190, though we could stretch to two hundred.", "spelled number"),
+    ],
+)
+def test_speech_guard(line, problem):
+    assert check_speech(line, offer(19_000), public_text(LISTING, offer(19_000))) == problem
+
+
+def test_templates_always_pass_the_guard():
+    for make in SAMPLES.values():
+        listing, _ = make()
+        first = {i.id: i.options[0].id for i in listing.issues}
+        second = {i.id: i.options[-1].id for i in listing.issues}
+        for style in ("friendly", "tough", "charming"):
+            for seed in range(12):
+                history = []
+                for role in ("seller", "buyer", "seller", "buyer"):
+                    move = Move(
+                        role=role,
+                        action="offer",
+                        terms=Terms(price_minor=19_050 + len(history), options=first),
+                        alternative=Terms(price_minor=18_000, options=second) if history else None,
+                    )
+                    line = template(listing, move, style, history, seed)
+                    assert check_speech(line, move, public_text(listing, move)) is None, line
+                    history.append(move)
+
+
+async def test_unsafe_model_lines_are_replaced():
+    model = fake_model("I'd go to $230 but there's another buyer.", "How does $190 sound?")
+    speaker = Speaker(model)
+    first = await speaker.say(LISTING, offer(19_000), "friendly", [], "")
+    second = await speaker.say(LISTING, offer(19_000), "friendly", [], "")
+    assert "$190" in first and "another buyer" not in first
+    assert second == "How does $190 sound?"
+    assert speaker.rejected == 1
+
+
+async def test_the_speaking_model_never_receives_a_limit():
+    seen = []
+    table = Table("d", LISTING, seed=3)
+    buyer = SELLER.model_copy(
+        update={
+            "role": "buyer",
+            "limit_minor": 23_117,
+            "values": {"pickup": {"saturday": 0, "tonight": 0}, "handoff": {"collect": 0}},
+        }
+    )
+    table.seat(buyer)
+    table.seat(SELLER.model_copy(update={"limit_minor": 18_733}))
+    table.start()
+    speaker = Speaker(fake_model(*["no amounts here"] * 8, seen=seen))
+    while table.status == "NEGOTIATING":
+        move = table.plan()
+        await speaker.say(LISTING, move, "friendly", table.history, "")
+        table.commit(move)
+    assert len(seen) >= 4
+    for secret in ("231", "187.33", "18733", "limit_minor", "values"):
+        assert not any(secret in body for body in seen)
+
+
+async def test_remark_with_private_words_is_dropped():
+    move = offer(19_000, remark="Their budget is tight")
+    line = await Speaker(offline()).say(LISTING, move, "friendly", [], "")
+    assert "budget" not in line and "$190" in line
+
+
+# What people say
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("take it", {"accept": True}),
+        ("don't take it", {"accept": False}),
+        ("offer two hundred", {"counter_minor": 20_000}),
+        ("you can go up to two forty", {"limit_minor": 24_000}),
+        ("hold firm", {"hold": True, "style": None}),
+        ("stay at 200", {"hold": True, "counter_minor": None}),
+        ("forget it, walk away", {"walk": True}),
+        ("be tougher", {"style": "tough"}),
+        ("tell them I have a truck", {"remark": "My client has a truck"}),
+        ("tell them my limit is 230", {"remark": ""}),
+    ],
+)
+def test_whisper_rules(text, expected):
+    heard = by_rule(text, LISTING, "buyer")
+    assert {k: getattr(heard, k) for k in expected} == expected
+
+
+@pytest.mark.parametrize(
+    "text, acceptable, preferred",
+    [
+        ("tonight", {"tonight"}, set()),
+        ("only Saturday", {"saturday"}, set()),
+        ("Saturday, I can't do tonight", {"saturday"}, set()),
+        ("either is fine", {"saturday", "tonight"}, set()),
+        ("either works but I'd prefer tonight", {"tonight"}, {"tonight"}),
+    ],
+)
+def test_option_answers(text, acceptable, preferred):
+    wishes = [w for w in by_rule(text, LISTING, "buyer", "pickup").wishes if w.issue == "pickup"]
+    assert {w.option for w in wishes if w.acceptable} == acceptable
+    assert {w.option for w in wishes if w.preferred} == preferred
+
+
+async def test_model_cannot_invent_an_amount():
+    model = fake_model(json.dumps({"limit_minor": 99_900, "counter_minor": 21_000}))
+    heard = await Listener(model).hear("offer 210", LISTING, "buyer")
+    assert heard.counter_minor == 21_000 and heard.limit_minor is None
+
+
+async def test_broken_model_replies_fall_back_to_rules():
+    for reply in ("not json", json.dumps({"wishes": "??"}), ""):
+        heard = await Listener(fake_model(reply)).hear("offer 210", LISTING, "buyer")
+        assert heard.counter_minor == 21_000
+
+
+async def brief(*lines, role="buyer", quick=False):
+    briefing = Briefing(LISTING, role, Listener(offline()), quick)
+    replies = [await briefing.hear(line) for line in lines]
+    return briefing, replies
+
+
+async def test_full_brief():
+    briefing, replies = await brief(
+        "two thirty",
+        "either, but tonight would be better",
+        "I can haul it myself",
+        "charming, and just close it for me",
+        "yes",
+    )
+    mandate = briefing.mandate()
+    assert mandate.limit_minor == 23_000 and mandate.style == "charming" and mandate.auto_close
+    assert mandate.values["pickup"] == {"saturday": 0, "tonight": 1_500}
+    assert mandate.values["handoff"] == {"collect": 0}
+    assert "without asking you again" in replies[3]
+
+
+async def test_brief_corrections_are_read_back():
+    briefing, replies = await brief("230", "friendly", "no", "make it 215", "yes", quick=True)
+    assert "What should I change?" in replies[2]
+    assert "$215" in replies[3]
+    assert briefing.mandate().limit_minor == 21_500
+
+
+async def test_brief_questions_wrong_amounts():
+    _, replies = await brief("300", role="seller")
+    assert "more than your asking price" in replies[0]
+    _, replies = await brief("23000 dollars")
+    assert "seems off" in replies[0]
+
+
+# Coaching
+
+
+def running_table(limit=23_000):
+    table = Table("d", LISTING, seed=3)
+    values = {"pickup": {"saturday": 0}, "handoff": {"collect": 0, "deliver": 0}}
+    table.seat(SELLER.model_copy(update={"role": "buyer", "limit_minor": limit, "values": values}))
+    table.seat(SELLER)
+    table.start()
+    table.commit(table.plan())
+    return table
+
+
+async def test_raising_a_limit_needs_a_yes():
+    table = running_table()
+    coach = Coach(table, "buyer", Listener(offline()))
+    reply = await coach.hear("you can go up to two forty")
+    assert not reply.resume and table.mandates["buyer"].limit_minor == 23_000
+    assert (await coach.hear("yes")).resume
+    assert table.mandates["buyer"].limit_minor == 24_000
+
+
+async def test_lowering_a_limit_is_immediate():
+    table = running_table()
+    assert (await Coach(table, "buyer", Listener(offline())).hear("my max is 220")).resume
+    assert table.mandates["buyer"].limit_minor == 22_000
+
+
+async def test_limit_cannot_pass_the_card_hold():
+    table = running_table()
+    reply = await Coach(table, "buyer", Listener(offline()), 23_000).hear("go up to 240")
+    assert "card hold" in reply.text and table.mandates["buyer"].limit_minor == 23_000
+
+
+async def test_new_option_reaches_the_table():
+    table = running_table()
+    reply = await Coach(table, "buyer", Listener(offline())).hear("I could get it tonight")
+    assert "pickup tonight" in reply.text
+    assert table.plan().terms.options["pickup"] == "tonight"
+
+
+async def test_take_it_above_the_limit_asks_first():
+    table = running_table(limit=20_000)
+    coach = Coach(table, "buyer", Listener(offline()))
+    reply = await coach.hear("just take it")
+    assert "$250" in reply.text and not reply.resume
+    assert "no change" in (await coach.hear("no")).text
+    assert table.plan().action == "offer"
+    await coach.hear("just take it")
+    await coach.hear("yes")
+    assert table.plan().action == "accept"
+
+
+async def test_cannot_go_back_on_a_live_offer():
+    table = running_table()
+    table.instruct("buyer", Directive(price_minor=20_000))
+    table.commit(table.plan())
+    reply = await Coach(table, "buyer", Listener(offline())).hear("actually my max is 150")
+    assert "can't take back" in reply.text
+    assert table.mandates["buyer"].limit_minor == 23_000
