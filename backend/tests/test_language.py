@@ -272,3 +272,21 @@ async def test_cannot_go_back_on_a_live_offer():
     reply = await Coach(table, "buyer", Listener(offline())).hear("actually my max is 150")
     assert "can't take back" in reply.text
     assert table.mandates["buyer"].limit_minor == 23_000
+
+
+@pytest.mark.parametrize(
+    ("said", "nudge"),
+    [
+        ("go a bit lower", "lower"),
+        ("try a little less", "lower"),
+        ("that's too much", "lower"),
+        ("go higher", "higher"),
+        ("sweeten the deal", "higher"),
+        ("meet them in the middle", "middle"),
+        ("don't go any higher", None),
+        ("go up to two forty", None),
+    ],
+)
+def test_vague_instructions_are_understood_without_a_model(said, nudge):
+    listing, _ = couch()
+    assert by_rule(said, listing, "buyer").nudge == nudge

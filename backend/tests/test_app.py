@@ -19,6 +19,7 @@ QUICK = Timing(
     lead_seconds=0.001,
     grace_seconds=0.02,
     gap_seconds=0.001,
+    reaction_seconds=0.0005,
     noise_seconds=0.2,
     answer_seconds=1,
     approval_seconds=3,

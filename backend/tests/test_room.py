@@ -6,6 +6,7 @@ from hagglebot.config import Settings
 from hagglebot.leg import Leg, Timing
 from hagglebot.listen import Listener
 from hagglebot.llm import Model
+from hagglebot.rehearse import many
 from hagglebot.room import Room
 from hagglebot.samples import couch
 from hagglebot.speech import Speaker
@@ -16,6 +17,7 @@ FAST = Timing(
     lead_seconds=0.002,
     grace_seconds=0.5,
     gap_seconds=0.001,
+    reaction_seconds=0.0005,
     noise_seconds=0.1,
     answer_seconds=0.1,
     approval_seconds=0.5,
@@ -253,3 +255,60 @@ async def test_works_with_or_without_playback_reports(reports):
     buyer = Phone("buyer", reports=reports)
     buyer.when("Do you accept", "yes")
     assert (await finish(build(buyer, simulated=["seller"]))).status == "ACCEPTED"
+
+
+async def drop_and_return(comes_back):
+    buyer, seller = Phone("buyer"), Phone("seller")
+    seller.when("Do you accept", "yes")
+    room = build(buyer, seller)
+    again = Phone("buyer")
+    again.room = room
+    again.when("Do you accept", "yes")
+
+    async def drop():
+        room.leave(buyer.leg)
+        if comes_back:
+            asyncio.get_running_loop().call_later(0.05, room.join, again.leg)
+
+    buyer.script.append(("Do you accept", drop))
+    return await finish(room), seller
+
+
+async def test_caller_who_drops_at_the_final_question_can_return():
+    table, seller = await drop_and_return(comes_back=True)
+    assert table.status == "ACCEPTED"
+    assert any("offer stays open" in line for line in seller.lines)
+
+
+async def test_caller_who_drops_at_the_final_question_and_stays_away():
+    table, _ = await drop_and_return(comes_back=False)
+    assert table.status == "CANCELLED"
+
+
+async def test_a_yes_said_before_the_question_cannot_raise_a_limit():
+    buyer = Phone("buyer")
+    room = build(buyer, simulated=["seller"])
+
+    async def rush():
+        await asyncio.gather(room.hear("buyer", "go up to two forty"), room.hear("buyer", "yes"))
+
+    buyer.script.append(("My client is asking", rush))
+    buyer.when("Do you accept", "yes")
+    assert (await finish(room)).mandates["buyer"].limit_minor == 23_000
+
+
+async def test_call_quality_is_measured():
+    buyer, seller = Phone("buyer"), Phone("seller", 0.03)
+    for phone in (buyer, seller):
+        phone.when("Do you accept", "yes")
+    room = build(buyer, seller)
+    await finish(room)
+    numbers = room.quality.summary()
+    assert 0.01 < numbers["phones_apart_seconds"] < 0.2
+    assert 0 < numbers["silence_seconds"] < 0.2
+
+
+async def test_difficult_callers_never_break_a_promise():
+    result = await many(120, seed=5_000)
+    assert result["broken_promises"] == {}
+    assert result["endings"]["ACCEPTED"] > 5
