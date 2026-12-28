@@ -55,6 +55,7 @@ class Model:
             log.warning("model call failed: %s %s", type(error).__name__, status or "")
             raise ModelUnavailable(type(error).__name__) from None
         if not content:
+            log.warning("model call failed: empty reply")
             raise ModelUnavailable("empty reply")
         return content.strip()
 

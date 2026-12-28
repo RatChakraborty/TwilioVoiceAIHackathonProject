@@ -39,6 +39,7 @@ class Call:
         self.role: Role = "buyer"
         self.digits = ""
         self.tries = 0
+        self.reports = 0
         self.inbox: asyncio.Queue[str] = asyncio.Queue()
         self.worker: asyncio.Task | None = None
 
@@ -60,6 +61,10 @@ class Call:
         elif kind == "dtmf":
             self._on_digit(str(message.get("digit", "")))
         elif kind == "info":
+            if self.reports < 6 and not self.browser:
+                # Twilio does not document this frame, so show its shape at the start of a call.
+                self.reports += 1
+                log.info("relay info %s=%s", message.get("name"), str(message.get("value"))[:80])
             self.leg.on_info(message)
         elif kind == "error":
             log.warning("relay error: %s", str(message.get("description", ""))[:200])

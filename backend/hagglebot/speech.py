@@ -5,11 +5,14 @@ It is never given a mandate, so it has no private limit to leak. Its line is the
 written template is used if the check fails.
 """
 
+import logging
 import random
 
 from .domain import Listing, Move, Role, Style, Terms, describe_package, dollars
 from .guard import check_speech
 from .llm import Model, ModelUnavailable
+
+log = logging.getLogger(__name__)
 
 TONE = {
     "friendly": "warm, relaxed and fair-minded",
@@ -142,6 +145,7 @@ class Speaker:
         line = " ".join(line.strip().strip('"').split())
         if check_speech(line, move, public):
             self.rejected += 1
+            log.info("model line rejected, using a written one (%s so far)", self.rejected)
             return fallback
         return line
 

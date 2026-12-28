@@ -28,7 +28,7 @@ and you can always type instead.
 
 To use real calls, a language model, Stripe or email, copy `.env.example` to `.env`, fill in what you
 have, and add `--env-file ../.env` to the second command. [docs/setup.md](docs/setup.md) covers each
-account and the first live call.
+account, and [docs/testing.md](docs/testing.md) is the step-by-step live test plan.
 
 ## What it does
 
