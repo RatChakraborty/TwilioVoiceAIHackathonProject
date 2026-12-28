@@ -3,6 +3,7 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { type Config, call } from "./api";
 import { DealPage } from "./DealPage";
+import { MarketPage } from "./Market";
 import { Home, NewDeal } from "./Start";
 import "./styles.css";
 
@@ -24,6 +25,7 @@ function App() {
   let body = <p className="quiet">Loading…</p>;
   if (failed) body = <p className="problem">The server isn't answering. Please reload the page.</p>;
   else if (config && page === "new") body = <NewDeal />;
+  else if (config && page === "market") body = <MarketPage config={config} />;
   else if (config && page === "me") body = <DealPage key={key} token={key} config={config} />;
   else if (config && page === "deal") body = <DealPage key={key} dealId={key} config={config} />;
   else if (config) body = <Home config={config} />;
@@ -39,7 +41,10 @@ function App() {
       </header>
       <main>{body}</main>
       <footer>
-        Hagglebot's agents are AI. Payments run in test mode, so no real money moves.
+        Hagglebot's agents are AI.{" "}
+        {config?.payments === "stripe"
+          ? "Practice deals never charge a real card."
+          : "Payments run in test mode, so no real money moves."}
       </footer>
     </>
   );

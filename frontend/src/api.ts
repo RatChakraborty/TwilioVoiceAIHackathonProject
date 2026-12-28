@@ -63,13 +63,35 @@ export interface View {
   mail: string | null;
   mandate: { limit_minor: number; style: string; auto_close: boolean } | null;
   reveal: Record<string, number> | null;
-  me?: { name: string; email: string; code: string };
+  replay: { turn: number; text: string }[];
+  handoff: {
+    state: "WAITING" | "PROBLEM" | "COMPLETE" | "REFUNDED";
+    note?: string;
+    code?: string;
+    payout_id?: string;
+    payout_minor?: number;
+    fee_minor?: number;
+  } | null;
+  me?: { name: string; email: string; code: string; payout_ready: boolean };
+}
+export interface Market {
+  id: string;
+  best: string | null;
+  steps: { seller: string; role: Role; price_minor: number | null; text: string }[];
+  sellers: {
+    id: string;
+    title: string;
+    description: string;
+    asking_minor: number;
+    terms: Terms | null;
+    package: string;
+  }[];
 }
 export interface Config {
   phone_number: string | null;
   outbound_calls: boolean;
   browser_phone: boolean;
-  payments: "simulated" | "stripe_test";
+  payments: "simulated" | "stripe_test" | "stripe";
   email: boolean;
   model: boolean;
   samples: Record<string, Listing>;

@@ -62,6 +62,14 @@ export function Home({ config }: { config: Config }) {
         {problem && <p className="problem">{problem}</p>}
       </section>
 
+      <section className="panel">
+        <h2>Or send your agent to three sellers at once</h2>
+        <p>It haggles for three couches together and brings you the best deal to approve.</p>
+        <a className="button" href="#/market">
+          Shop around
+        </a>
+      </section>
+
       <section className="how">
         <h2>What keeps it fair</h2>
         <dl>
@@ -81,6 +89,7 @@ export function Home({ config }: { config: Config }) {
 
 export function NewDeal() {
   const [problem, setProblem] = useState("");
+  const [own, setOwn] = useState(0);
   const [made, setMade] = useState<{ token: string; buyer_token: string } | null>(null);
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -88,6 +97,10 @@ export function NewDeal() {
     const text = (name: string) => String(form.get(name) ?? "").trim();
     const asking = cents(text("asking"));
     if (asking === null || asking < 100) return setProblem("Enter an asking price such as 250.");
+    const terms = Array.from({ length: own }, (_, i) => ({
+      label: text(`term-${i}`),
+      options: [text(`first-${i}`), text(`second-${i}`)],
+    })).filter((term) => term.label);
     try {
       setMade(
         await call("/deals", {
@@ -95,6 +108,8 @@ export function NewDeal() {
           description: text("description"),
           asking_minor: asking,
           facts: text("facts").split("\n").map((f) => f.trim()).filter(Boolean),
+          standard: ["pickup", "handoff"].filter((id) => form.get(id) === "on"),
+          terms,
           name: text("name"),
           email: text("email"),
         }),
@@ -135,6 +150,55 @@ export function NewDeal() {
         <span>True facts your agent may use, one per line</span>
         <textarea name="facts" rows={3} placeholder="It has been in a smoke-free home." />
       </label>
+      <fieldset>
+        <legend>What can the agents trade besides price?</legend>
+        <label className="check">
+          <input type="checkbox" name="pickup" defaultChecked /> Pickup tonight or on Saturday
+        </label>
+        <label className="check">
+          <input type="checkbox" name="handoff" defaultChecked /> Delivery or collection
+        </label>
+        {Array.from({ length: own }, (_, i) => (
+          <div className="own" key={i}>
+            <label className="field">
+              <span>Your term</span>
+              <input name={`term-${i}`} required minLength={2} maxLength={40} placeholder="Chair" />
+            </label>
+            <label className="field">
+              <span>First choice</span>
+              <input
+                name={`first-${i}`}
+                required
+                minLength={2}
+                maxLength={50}
+                placeholder="Chair included"
+              />
+            </label>
+            <label className="field">
+              <span>Second choice</span>
+              <input
+                name={`second-${i}`}
+                required
+                minLength={2}
+                maxLength={50}
+                placeholder="No chair"
+              />
+            </label>
+          </div>
+        ))}
+        <div className="quick">
+          {own < 2 && (
+            <button type="button" className="plain small" onClick={() => setOwn(own + 1)}>
+              Add your own term
+            </button>
+          )}
+          {own > 0 && (
+            <button type="button" className="plain small" onClick={() => setOwn(own - 1)}>
+              Remove the last one
+            </button>
+          )}
+        </div>
+      </fieldset>
       <div className="pair">
         <label className="field">
           <span>Your name</span>
