@@ -52,11 +52,14 @@ class Table:
     # Setup
 
     def seat(self, mandate: Mandate) -> None:
+        self.check_seat(mandate)
+        self._install(mandate)
+        self.audit.add("mandate_confirmed", mandate.role, auto_close=mandate.auto_close)
+
+    def check_seat(self, mandate: Mandate) -> None:
         if self.status != "DRAFT":
             raise TableError("the haggle has already started")
         self._check_mandate(mandate)
-        self._install(mandate)
-        self.audit.add("mandate_confirmed", mandate.role, auto_close=mandate.auto_close)
 
     def _check_mandate(self, mandate: Mandate) -> None:
         for issue in self.listing.issues:
@@ -242,6 +245,41 @@ class Table:
             "mandate": mandate.model_dump() if mandate else None,
             "events": self.audit.visible(viewer),
         }
+
+    def dump(self) -> dict:
+        """Everything needed to restore this table. Contains private limits, so keep it on disk."""
+        return {
+            "deal_id": self.deal_id,
+            "listing": self.listing.model_dump(),
+            "max_turns": self.max_turns,
+            "seed": self.seed,
+            "mandates": {r: m.model_dump() for r, m in self.mandates.items()},
+            "history": [m.model_dump() for m in self.history],
+            "status": self.status,
+            "version": self.version,
+            "terms": self.terms.model_dump() if self.terms else None,
+            "mediated": self.mediated,
+            "approvals": {r: a.model_dump() for r, a in self.approvals.items()},
+            "events": self.audit.events,
+        }
+
+    @classmethod
+    def load(cls, data: dict) -> "Table":
+        table = cls(
+            data["deal_id"], Listing(**data["listing"]), data["max_turns"], seed=data["seed"]
+        )
+        for mandate in data["mandates"].values():
+            table._install(Mandate(**mandate))
+        table.history = [Move(**m) for m in data["history"]]
+        table.status = data["status"]
+        table.version = data["version"]
+        table.terms = Terms(**data["terms"]) if data["terms"] else None
+        table.mediated = data["mediated"]
+        table.approvals = {r: Approval(**a) for r, a in data["approvals"].items()}
+        table.audit = AuditLog(data["events"])
+        if not table.audit.verify():
+            raise TableError("the stored audit log has been altered")
+        return table
 
     def record(self) -> dict:
         """Finished deal in PACT's field names, for the later merge."""
