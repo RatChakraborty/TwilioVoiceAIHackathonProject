@@ -14,6 +14,7 @@ from .advisor import Coach
 from .domain import Move, Role, describe_package, dollars, other
 from .leg import Leg, Timing
 from .listen import Listener
+from .quality import Quality
 from .speech import Speaker
 from .table import Table, TableError
 
@@ -58,6 +59,8 @@ class Room:
         self._told_to_hold = False
         self._quiet = asyncio.Event()
         self._quiet.set()
+        # When each person was last asked something. Words said before that are not an answer.
+        self._asked_at: dict[Role, float] = {}
         self._joined = asyncio.Event()
         self._decided = asyncio.Event()
         self._timers: dict[Role, asyncio.TimerHandle] = {}
@@ -65,6 +68,7 @@ class Room:
         self.asking = False
         self.revision = 0
         self.lines: list[dict] = []
+        self.quality = Quality()
         self.done = asyncio.Event()
         self.task: asyncio.Task | None = None
 
@@ -135,6 +139,8 @@ class Room:
             for timer in self._timers.values():
                 timer.cancel()
             self.done.set()
+            self.quality.unreported = sum(leg.unreported for leg in self.legs.values())
+            self.quality.log(self.table.deal_id, self.table.status)
             self.emit("finished", status=self.table.status)
             for leg in self.open_legs:
                 await leg.hang_up()
@@ -162,7 +168,8 @@ class Room:
                 if self.table.status == "NEGOTIATING":
                     # Write the next line while this one is being heard.
                     upcoming = asyncio.create_task(self._prepare())
-                await self._everyone(said, voice=role)
+                self.quality.line_started()
+                await self._everyone(said, voice=role, measure=True)
                 await asyncio.sleep(self.timing.gap_seconds)
         finally:
             if upcoming:
@@ -171,6 +178,7 @@ class Room:
     async def _prepare(self) -> Prepared:
         revision = self.revision
         move = self.table.plan()
+        began = asyncio.get_running_loop().time()
         said = self.lines[-1]["text"] if self.lines else ""
         line = await self.speaker.say(
             self.table.listing,
@@ -180,11 +188,21 @@ class Room:
             said,
             self.table.seed,
         )
+        self.quality.writing.append(asyncio.get_running_loop().time() - began)
         return Prepared(revision, move, line)
 
-    async def _everyone(self, text: str, voice: Role | None = None) -> None:
+    async def _everyone(self, text: str, voice: Role | None = None, measure: bool = False) -> None:
         """Speak on every open line and wait until all of them have finished."""
-        await asyncio.gather(*(leg.tell(text, voice) for leg in self.open_legs))
+        ends: list[float] = []
+
+        async def tell(leg: Leg) -> None:
+            await leg.tell(text, voice)
+            if leg.open and not leg.cut_short:
+                ends.append(asyncio.get_running_loop().time())
+
+        await asyncio.gather(*(tell(leg) for leg in self.open_legs))
+        if measure:
+            self.quality.line_ended(ends, disturbed=bool(self.whispering))
 
     async def _wait_for_missing(self) -> bool:
         """Give a dropped caller time to come back. Returns False if they do not."""
@@ -208,22 +226,33 @@ class Room:
         self._pause(role)
         self._arm(role, self.timing.noise_seconds)
 
-    async def hear(self, role: Role, text: str) -> None:
-        """A finished sentence from one person."""
+    async def hear(self, role: Role, text: str, said_at: float | None = None) -> None:
+        """A finished sentence from one person. `said_at` is when it reached us."""
+        said_at = asyncio.get_running_loop().time() if said_at is None else said_at
         async with self._locks[role]:
             if self.table.status == "NEGOTIATING":
-                await self._whisper(role, text)
-            elif self.table.status == "PROPOSED" and self.asking:
+                await self._whisper(role, text, said_at)
+            elif (
+                self.table.status == "PROPOSED"
+                and self.asking
+                and not self._too_soon(role, said_at)
+            ):
                 # A yes said before the question was asked does not count.
                 await self._answer(role, text)
 
-    async def _whisper(self, role: Role, text: str) -> None:
+    def _too_soon(self, role: Role, said_at: float) -> bool:
+        asked = self._asked_at.get(role)
+        return asked is not None and said_at < asked + self.timing.reaction_seconds
+
+    async def _whisper(self, role: Role, text: str, said_at: float) -> None:
         self._pause(role)
         self._disarm(role)
         leg = self.legs[role]
         missed = leg.cut_short and self.lines and self.lines[-1]["role"] != role
         self.emit("whisper", role=role)
-        reply = await self.coaches[role].hear(text)
+        began = asyncio.get_running_loop().time()
+        reply = await self.coaches[role].hear(text, early=self._too_soon(role, said_at))
+        self.quality.whispers.append(asyncio.get_running_loop().time() - began)
         self.revision += 1
         spoken = reply.text
         if missed and reply.resume and self.table.history[-1].terms:
@@ -231,6 +260,8 @@ class Room:
             theirs = dollars(self.table.history[-1].terms.price_minor)
             if theirs not in spoken:
                 spoken += f" They'd just said {theirs}."
+        if not reply.resume:
+            self._asked_at[role] = asyncio.get_running_loop().time()
         await leg.tell(spoken)
         if reply.resume:
             self._resume(role)
@@ -294,23 +325,53 @@ class Room:
         )
         question = f"{lead}The deal is {self._terms_text()}. Do you accept?"
         self.asking = True
+        now = asyncio.get_running_loop().time()
+        self._asked_at = {role: now for role in ROLES}
         self.emit("proposed")
-        waiting = [r for r in self.table.waiting_on() if r in self.legs and self.legs[r].open]
-        await asyncio.gather(*(self.legs[r].tell(question) for r in waiting))
-        deadline = asyncio.get_running_loop().time() + self.timing.approval_seconds
+        await asyncio.gather(
+            *(self.legs[r].tell(question) for r in self.table.waiting_on() if self._here(r))
+        )
+        clock = asyncio.get_running_loop().time
+        deadline = clock() + self.timing.approval_seconds
         while self.table.status == "PROPOSED":
-            remaining = deadline - asyncio.get_running_loop().time()
-            absent = [
-                r for r in self.table.waiting_on() if not self.legs.get(r) or not self.legs[r].open
-            ]
-            if absent or remaining <= 0:
-                self._cancel("no answer to the final terms")
-                return
+            if absent := [r for r in self.table.waiting_on() if not self._here(r)]:
+                if not await self._wait_for_return(absent):
+                    self._cancel("a caller did not return")
+                    return
+                # Someone who dropped may have missed the question, so ask again.
+                await asyncio.gather(
+                    *(self.legs[r].tell(question) for r in absent if self._here(r))
+                )
+                deadline = clock() + self.timing.approval_seconds
+                continue
             self._decided.clear()
             try:
-                await asyncio.wait_for(self._decided.wait(), remaining)
+                await asyncio.wait_for(self._decided.wait(), max(0.0, deadline - clock()))
             except TimeoutError:
-                continue
+                self._cancel("no answer to the final terms")
+                return
+
+    def _here(self, role: Role) -> bool:
+        return role in self.legs and self.legs[role].open
+
+    async def _wait_for_return(self, absent: list[Role]) -> bool:
+        """Hold the final terms open for a dropped caller."""
+        self.emit("waiting", role=absent[0])
+        others = [leg for leg in self.open_legs if leg.role not in absent]
+        await asyncio.gather(
+            *(leg.tell("Hold on, we lost the other line. The offer stays open.") for leg in others)
+        )
+        deadline = asyncio.get_running_loop().time() + self.timing.rejoin_seconds
+        while not all(self._here(r) for r in absent):
+            self._joined.clear()
+            left = deadline - asyncio.get_running_loop().time()
+            try:
+                await asyncio.wait_for(self._joined.wait(), max(0.0, left))
+            except TimeoutError:
+                return False
+            if self.table.status != "PROPOSED":
+                break
+        return True
 
     async def _answer(self, role: Role, text: str) -> None:
         leg = self.legs[role]

@@ -27,6 +27,8 @@ class Timing:
     gap_seconds: float = 0.25
     noise_seconds: float = 4.0
     answer_seconds: float = 15.0
+    # Nobody can answer a question sooner than this after it starts.
+    reaction_seconds: float = 0.7
     approval_seconds: float = 45.0
     rejoin_seconds: float = 45.0
 
@@ -44,6 +46,7 @@ class Leg:
         self._sent_at = 0.0
         self._length = 0.0
         self.cut_short = False
+        self.unreported = 0
 
     async def send(self, message: dict) -> None:
         if not self.open:
@@ -83,6 +86,7 @@ class Leg:
             await asyncio.wait_for(self._played.wait(), remaining)
         except TimeoutError:
             if self.reports_playback:
+                self.unreported += 1
                 log.warning("no playback report from the %s leg, moving on", self.role)
 
     async def tell(self, text: str, voice: Role | None = None) -> None:

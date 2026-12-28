@@ -6,7 +6,7 @@ Everything written here is heard by one person only.
 from dataclasses import dataclass
 
 from .domain import Listing, Mandate, Role, Style, Terms, describe_package, dollars, other
-from .engine import Directive
+from .engine import Directive, step_size
 from .listen import Heard, Listener, OptionWish
 from .table import Table, TableError
 
@@ -195,10 +195,18 @@ class Coach:
     def mandate(self) -> Mandate:
         return self.table.mandates[self.role]
 
-    async def hear(self, text: str) -> Reply:
+    async def hear(self, text: str, early: bool = False) -> Reply:
+        """`early` means this was said before the pending question was asked, so a yes in it
+        cannot be the answer."""
         heard = await self.listener.hear(
             text, self.table.listing, self.role, "confirm" if self.pending else None, self.asked
         )
+        bare = heard == Heard(answer=heard.answer)
+        if self.pending and early and bare:
+            return Reply(self.asked, resume=False)
+        if self.pending and (early or (heard.answer == "no" and not bare)):
+            # A new instruction, such as "no, offer two hundred", replaces the question.
+            self.pending = None
         if self.pending:
             if heard.answer:
                 return self._settle(heard.answer == "yes")
@@ -217,16 +225,23 @@ class Coach:
         if kind == "walk":
             self.table.instruct(self.role, Directive(walk=True))
             return Reply("Okay, I'll end it politely.")
-        self.table.revise(self.mandate.model_copy(update={"limit_minor": limit}))
+        self.table.revise(self._changed(limit_minor=limit))
         if directive:
             self.table.instruct(self.role, directive)
         return Reply(f"Done. {dollars(limit)} it is.")
+
+    def _changed(self, **change) -> Mandate:
+        """A checked copy, because model_copy alone would accept a negative limit."""
+        return Mandate.model_validate({**self.mandate.model_dump(), **change})
 
     def _ask_limit(self, limit: int, directive: Directive | None = None) -> Reply:
         if self.role == "buyer" and self.cap is not None and limit > self.cap:
             return Reply(
                 f"Your card hold only covers {dollars(self.cap)}, so I can't go past that."
             )
+        asking = self.table.listing.asking_minor
+        if limit < max(100, asking // 20) or limit > asking * 3:
+            return Reply("That amount seems off, so I'll leave things as they are.")
         self.pending = ("limit", limit, directive)
         verb = "raise your limit to" if self.role == "buyer" else "go as low as"
         return Reply(f"Just to be sure, {verb} {dollars(limit)}?", resume=False)
@@ -280,6 +295,17 @@ class Coach:
             done.append(f"Okay, I'll say {dollars(heard.counter_minor)}.")
         elif heard.hold:
             done.append("Holding firm.")
+        elif heard.nudge:
+            price = self._nudged(heard.nudge)
+            if price is None:
+                directive.hold = True
+                done.append("I won't give them any more this time.")
+            else:
+                needed = self._limit_for(price, directive)
+                directive.price_minor = price
+                if self._loosens(needed):
+                    return self._ask_limit(needed, directive)
+                done.append(f"Okay, I'll say {dollars(price)}.")
         if heard.remark:
             done.append("I'll pass that on.")
         if directive != Directive():
@@ -287,6 +313,31 @@ class Coach:
         if not done:
             done.append(self.status())
         return Reply(" ".join(done))
+
+    def _nudged(self, way: str) -> int | None:
+        """The next price for a vague instruction. None means giving no more ground, because an
+        offer that was already made can't be made worse."""
+        asking = self.table.listing.asking_minor
+        step = 2 * step_size(asking)
+        mine, theirs = self.table.offer_from(self.role), self.table.offer_from(other(self.role))
+        buying = self.role == "buyer"
+        if way == "middle" and mine and theirs:
+            total = mine.terms.price_minor + theirs.terms.price_minor
+            return round(total / 2 / (step // 2)) * (step // 2)
+        generous = way == "middle" or (way == "higher") == buying
+        if mine:
+            if not generous:
+                return None
+            price = mine.terms.price_minor + (step if buying else -step)
+            if theirs:
+                # Never offer them more than they asked for.
+                limit = min if buying else max
+                price = limit(price, theirs.terms.price_minor)
+            return max(step, price)
+        if not buying:
+            return asking if not generous else max(step, asking - step)
+        opening = asking * (80 if generous else 60) // 100 // step * step
+        return max(step, min(opening, self.mandate.limit_minor))
 
     def _surplus(self, terms: Terms) -> int:
         if not self.mandate.allows(terms.options):
@@ -308,13 +359,13 @@ class Coach:
             change["style"] = heard.style
             notes.append(f"Switching to {STYLE_TEXT[heard.style]}.")
         limit = heard.limit_minor
-        if limit is not None and not self._loosens(limit):
+        if limit is not None and limit >= 100 and not self._loosens(limit):
             change["limit_minor"] = limit
             notes.append(f"Your limit is now {dollars(limit)}.")
         if heard.wishes:
             change["values"] = apply_wishes(self.mandate.values, heard.wishes, self.table.listing)
         if change:
-            self.table.revise(self.mandate.model_copy(update=change))
+            self.table.revise(self._changed(**change))
         if heard.wishes:
             notes.append(self._raise_options(heard.wishes, directive))
         return " ".join(notes)

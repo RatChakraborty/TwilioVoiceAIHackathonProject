@@ -40,7 +40,7 @@ class Call:
         self.digits = ""
         self.tries = 0
         self.reports = 0
-        self.inbox: asyncio.Queue[str] = asyncio.Queue()
+        self.inbox: asyncio.Queue[tuple[str, float]] = asyncio.Queue()
         self.worker: asyncio.Task | None = None
 
     async def on_message(self, message: dict) -> None:
@@ -53,7 +53,7 @@ class Call:
         elif kind == "prompt":
             text = str(message.get("voicePrompt", "")).strip()
             if text and message.get("last", True):
-                self.inbox.put_nowait(text[:1000])
+                self._receive(text[:1000])
         elif kind == "interrupt":
             self.leg.on_interrupt()
             if self.deal and self.deal.room and self._in_room:
@@ -79,8 +79,11 @@ class Call:
             return
         self.digits += digit
         if len(self.digits) == 6:
-            self.inbox.put_nowait(" ".join(self.digits))
+            self._receive(" ".join(self.digits))
             self.digits = ""
+
+    def _receive(self, text: str) -> None:
+        self.inbox.put_nowait((text, asyncio.get_running_loop().time()))
 
     async def _work(self, ticket: str) -> None:
         try:
@@ -121,7 +124,7 @@ class Call:
     async def _lobby(self) -> tuple[Deal, Role] | None:
         await self.leg.say(WELCOME)
         while self.tries < MAX_CODE_TRIES:
-            text = await self.inbox.get()
+            text, _ = await self.inbox.get()
             code = spoken_code(text)
             if len(code) == 6 and (found := self.deals.by_code(code)):
                 return found
@@ -139,7 +142,7 @@ class Call:
         briefing = self.deals.briefing(self.deal, self.role)
         await self.leg.say(briefing.question())
         while True:
-            text = await self.inbox.get()
+            text, _ = await self.inbox.get()
             if self.role in self.deal.table.mandates:
                 return True  # The person finished the brief on the web page meanwhile.
             await self.leg.say(await briefing.hear(text))
@@ -167,8 +170,8 @@ class Call:
                 else "You're all set. Stay on the line and we'll start when the other side is ready."
             )
         while not room.done.is_set():
-            text = await self.inbox.get()
-            await room.hear(self.role, text)
+            text, said_at = await self.inbox.get()
+            await room.hear(self.role, text, said_at)
 
     async def closed(self) -> None:
         """The line dropped or the person hung up."""

@@ -178,7 +178,10 @@ class Agent:
             pick = min if self.role == "buyer" else max
             return Terms(price_minor=pick(directive.price_minor, reserve), options=package)
         if directive.hold and mine and directive.options is None:
-            return mine[-1].terms
+            # Options and limits can change mid-haggle, so check that the last offer still stands.
+            last = mine[-1].terms
+            if last.options in choices and self.mandate.surplus(last) >= 0:
+                return last
         return self._priced(mine, package, model)
 
     def _priced(self, mine: list[Move], package: Package, model: OpponentModel) -> Terms:

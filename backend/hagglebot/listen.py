@@ -39,6 +39,9 @@ class Heard(BaseModel):
     accept: bool = False
     walk: bool = False
     hold: bool = False
+    # Which way to move the next offer, when they gave no amount.
+    nudge: Literal["lower", "higher", "middle"] | None = None
+    repeat: bool = False
     remark: str = Field(default="", max_length=240)
     question: str = Field(default="", max_length=240)
 
@@ -59,6 +62,9 @@ hands_off: true if the agent may close a deal without checking again, false if i
 accept: true if they want to take the current offer
 walk: true if they want to stop haggling
 hold: true if they want the agent to stay at its current offer
+nudge: "lower" or "higher" if they want the next offer moved that way without naming an amount,
+  "middle" if they want to split the difference
+repeat: true if they missed something and want to hear where things stand
 remark: something they want said to the other side, rephrased as a short third-person statement.
   Leave out any amount of money and anything about their limit.
 question: their question, if they asked one
@@ -86,6 +92,33 @@ WALK = re.compile(
 )
 HOLD = re.compile(
     r"\b(?:hold (?:firm|steady|the line)|stand firm|stay (?:there|put|at)|don't (?:budge|move|go (?:any )?(?:higher|lower)))",
+    re.IGNORECASE,
+)
+LESS = r"(?:lower|down|less|cheaper)"
+MORE = r"(?:higher|up|more)"
+AMOUNT = r"(?:a (?:little|bit|touch|tad|little bit)|slightly|some|even|much|way)"
+NUDGES: dict[str, re.Pattern] = {
+    "middle": re.compile(
+        r"\b(?:meet (?:them |him |her )?(?:in the middle|half ?way)|split (?:it|the difference)|"
+        r"go half ?way)\b",
+        re.IGNORECASE,
+    ),
+    "lower": re.compile(
+        rf"\b(?:(?:go|come|bring it|try|offer|ask(?: for)?|say|start|drop(?: it)?)(?: {AMOUNT})? {LESS}|"
+        rf"{AMOUNT} {LESS}|drop (?:it|the price)|(?:too|so) (?:much|high|expensive|pricey)|low ?ball)\b",
+        re.IGNORECASE,
+    ),
+    "higher": re.compile(
+        rf"\b(?:(?:go|come|bring it|try|offer|ask(?: for)?|say|start|bump(?: it)?)(?: {AMOUNT})? {MORE}|"
+        rf"{AMOUNT} {MORE}|raise (?:it|the (?:price|offer))|bump it|sweeten (?:it|the (?:deal|offer))|"
+        r"(?:too|so) (?:low|cheap|little))\b",
+        re.IGNORECASE,
+    ),
+}
+REPEAT = re.compile(
+    r"\b(?:say (?:that|it) again|repeat (?:that|it)|what did (?:they|he|she|you) say|come again|"
+    r"where (?:are we|do we stand|are they)|didn't (?:catch|hear) (?:that|it)|what's (?:the|their) "
+    r"(?:offer|price)|missed that)\b",
     re.IGNORECASE,
 )
 LIMIT = re.compile(
@@ -214,6 +247,9 @@ def by_rule(text: str, listing: Listing, role: Role, focus: str | None = None) -
             heard.limit_minor = max(money) if role == "buyer" else min(money)
         elif COUNTER.search(text) or not heard.accept:
             heard.counter_minor = money[-1]
+    if not amounts(text) and not heard.hold:
+        heard.nudge = next((n for n, p in NUDGES.items() if p.search(text)), None)
+        heard.repeat = bool(REPEAT.search(text))
     if (told := TELL.search(text)) and not amounts(told["remark"]):
         heard.remark = _third_person(told["remark"].strip().rstrip("."))
     if NO.search(text):
