@@ -1,0 +1,149 @@
+"""Score how well the agent understands odd whispers: `python -m hagglebot.exam`.
+
+Runs the written rules on their own, then with each language model that is set up. A miss means
+the agent asks again or does nothing. A wrong action is worse, because it does something nobody asked
+for, so the two are counted apart.
+"""
+
+import argparse
+import asyncio
+import json
+import time
+from collections import Counter, defaultdict
+
+from .config import Settings
+from .edge_cases import CASES, Case
+from .listen import Heard, Listener, by_rule
+from .llm import Model
+from .local_model import LocalModel
+from .samples import couch
+
+ASKED = "Do you accept $210 with pickup on Saturday and no delivery?"
+
+
+def actions(heard: Heard, focus: str | None) -> dict:
+    """What the agent would do about it, without fields that change nothing."""
+    if focus == "confirm":
+        yes = heard.answer == "yes" or (heard.accept and heard.answer != "no")
+        no = heard.answer == "no" or heard.walk
+        return {"answer": "yes" if yes else "no" if no else None}
+    found: dict = {}
+    if heard.limit_minor is not None:
+        found["limit"] = heard.limit_minor / 100
+    if heard.counter_minor is not None:
+        found["counter"] = heard.counter_minor / 100
+    for name in ("accept", "walk", "hold", "repeat"):
+        if getattr(heard, name):
+            found[name] = True
+    if heard.nudge:
+        found["nudge"] = heard.nudge
+    if heard.style:
+        found["style"] = heard.style
+    if heard.hands_off is not None:
+        found["hands_off"] = heard.hands_off
+    refused = {w.option for w in heard.wishes if not w.acceptable}
+    wanted = {w.option for w in heard.wishes if w.acceptable}
+    # With two options, wanting one and refusing the other say the same thing.
+    if wanted:
+        found["want"] = wanted
+    if refused:
+        found["refuse"] = refused
+    if worth := [w.worth_minor for w in heard.wishes if w.worth_minor]:
+        found["worth"] = worth[0] / 100
+    if heard.remark:
+        found["remark"] = heard.remark
+    return found
+
+
+OTHER = {"tonight": "saturday", "saturday": "tonight", "collect": "deliver", "deliver": "collect"}
+
+
+def judge(case: Case, found: dict) -> str:
+    """right, missed or wrong."""
+    want = dict(case.expect)
+    if case.focus == "confirm":
+        if found == want:
+            return "right"
+        return "missed" if found["answer"] is None else "wrong"
+    named = set(want.pop("want", []))
+    refused = set(want.pop("refuse", []))
+    keyword = want.pop("remark", None)
+    found = dict(found)
+    remark = found.pop("remark", "")
+    got_named, got_refused = found.pop("want", set()), found.pop("refuse", set())
+
+    extra = bool(remark) and not keyword
+    # Ruling an option out is only right if they did, or if they asked for the other one.
+    extra |= bool(got_refused - refused - {OTHER[o] for o in named})
+    extra |= bool(got_named - named - {OTHER[o] for o in refused})
+    extra |= any(want.get(k) != v for k, v in found.items())
+    if extra:
+        return "wrong"
+    complete = all(found.get(k) == v for k, v in want.items())
+    complete &= all(o in got_named or OTHER[o] in got_refused for o in named)
+    complete &= refused <= got_refused
+    complete &= not keyword or keyword in remark.lower()
+    return "right" if complete else "missed"
+
+
+async def sit(listener: Listener | None, cases: list[Case] = CASES, at_once: int = 1) -> dict:
+    listing, _ = couch()
+    gate = asyncio.Semaphore(at_once)
+
+    async def one(case: Case):
+        async with gate:
+            began = time.monotonic()
+            if listener:
+                heard = await listener.hear(
+                    case.text, listing, case.role, case.focus, ASKED if case.focus else ""
+                )
+            else:
+                heard = by_rule(case.text, listing, case.role, case.focus)
+            found = actions(heard, case.focus)
+            return case, found, judge(case, found), time.monotonic() - began
+
+    results = await asyncio.gather(*(one(c) for c in cases))
+    total = Counter(verdict for _, _, verdict, _ in results)
+    groups: dict[str, Counter] = defaultdict(Counter)
+    for case, _, verdict, _ in results:
+        groups[case.group][verdict] += 1
+    times = sorted(t for *_, t in results)
+    return {
+        "cases": len(results),
+        "right": round(total["right"] / len(results), 3),
+        "missed": round(total["missed"] / len(results), 3),
+        "wrong_action": round(total["wrong"] / len(results), 3),
+        "seconds_typical": round(times[len(times) // 2], 2),
+        "seconds_slowest_tenth": round(times[int(len(times) * 0.9)], 2),
+        "groups": {g: f"{c['right']}/{sum(c.values())}" for g, c in groups.items()},
+        "failures": [
+            f"{verdict}: {case.text!r} wanted {case.expect} got {found}"
+            for case, found, verdict, _ in results
+            if verdict != "right"
+        ],
+    }
+
+
+async def main(show: bool) -> None:
+    settings = Settings()
+    model = Model(settings)
+    local = LocalModel(settings.local_model_path, settings.local_model_threads, timeout=30)
+    local.load()
+    runs = {"rules": await sit(None)}
+    if local.ready:
+        runs["local model"] = await sit(Listener(model, local))
+    if model.ready:
+        runs[settings.llm_model] = await sit(Listener(model))
+    await model.close()
+    if not show:
+        for run in runs.values():
+            run.pop("failures")
+    print(json.dumps(runs, indent=2, default=str))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--failures", action="store_true", help="list every case that was not right"
+    )
+    asyncio.run(main(parser.parse_args().failures))

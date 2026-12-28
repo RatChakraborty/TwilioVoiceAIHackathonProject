@@ -5,7 +5,7 @@ owns the numbers: an amount from the model counts only if the money parser also 
 """
 
 import re
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -79,6 +79,10 @@ YES = re.compile(
 )
 NO = re.compile(
     r"\b(?:no|nope|nah|not|don't|do not|wrong|incorrect|never|cancel|stop)\b", re.IGNORECASE
+)
+# These hold a "no" and mean yes.
+FRIENDLY_NO = re.compile(
+    r"\b(?:no (?:problem|worries|objections?|doubt)|(?:don't see )?why not)\b", re.IGNORECASE
 )
 ACCEPT = re.compile(
     r"\b(?:take (?:it|that|the deal|the offer)|accept(?: (?:it|that|the deal|the offer))?|"
@@ -287,14 +291,27 @@ def _third_person(remark: str) -> str:
     return (text[:1].upper() + text[1:])[:240]
 
 
+if TYPE_CHECKING:
+    from .local_model import LocalModel
+
+
 class Listener:
-    def __init__(self, model: Model):
-        self.model = model
+    """Reads what a person told their agent. A local model comes first, and when there is one the
+    sentence never goes to an outside model."""
+
+    def __init__(self, model: Model, local: "LocalModel | None" = None):
+        self.model, self.local = model, local
 
     async def hear(
         self, text: str, listing: Listing, role: Role, focus: str | None = None, asked: str = ""
     ) -> Heard:
         rules = by_rule(text, listing, role, focus)
+        if self.local and self.local.path:
+            # The brief asks narrow questions, which the rules already read well.
+            if not self.local.ready or focus not in (None, "confirm"):
+                return rules
+            found = await self.local.hear(text, listing, role, focus == "confirm")
+            return self._merge(*found, rules, text) if found else rules
         if not self.model.ready:
             return rules
         payload = {
@@ -313,6 +330,16 @@ class Listener:
         except (ModelUnavailable, ValidationError):
             return rules
         return self._verify(heard, text, listing, rules)
+
+    @staticmethod
+    def _merge(heard: Heard, tell: bool, rules: Heard, text: str) -> Heard:
+        """The local model decides what was meant. The rules keep it from going too far."""
+        if heard.answer == "yes" and NO.search(FRIENDLY_NO.sub("", text)):
+            heard.answer = None  # Nobody is charged on a doubtful yes, so ask again.
+        if tell:
+            heard.remark = rules.remark
+        heard.question = rules.question
+        return heard
 
     @staticmethod
     def _verify(heard: Heard, text: str, listing: Listing, rules: Heard) -> Heard:

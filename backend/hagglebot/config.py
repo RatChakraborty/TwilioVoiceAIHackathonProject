@@ -28,6 +28,12 @@ class Settings:
     llm_extra: str = field(default_factory=lambda: _env("LLM_EXTRA_JSON"))
     llm_timeout: float = field(default_factory=lambda: float(_env("LLM_TIMEOUT_SECONDS", "4")))
 
+    # The trained whisper model. With it, private words are read on this server only.
+    local_model_path: str = field(default_factory=lambda: _env("LOCAL_MODEL_PATH"))
+    local_model_threads: int = field(
+        default_factory=lambda: int(_env("LOCAL_MODEL_THREADS", "0") or 0)
+    )
+
     twilio_account_sid: str = field(default_factory=lambda: _env("TWILIO_ACCOUNT_SID"))
     twilio_auth_token: str = field(default_factory=lambda: _env("TWILIO_AUTH_TOKEN"))
     twilio_number: str = field(default_factory=lambda: _env("TWILIO_PHONE_NUMBER"))
