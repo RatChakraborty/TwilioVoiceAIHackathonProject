@@ -5,7 +5,7 @@ Your agent haggles. You listen in.
 Two people each brief their own AI agent by phone. Then both hear the two agents bargain out loud on
 a live call. Speak up at any time and only your own agent hears you. When the agents settle, each
 person says yes to the same terms, the buyer's card is charged the agreed price, and one email
-arrives with the deal and the receipt.
+arrives with the deal and the receipt. The seller is paid when the buyer has the item.
 
 Built for Track 1 of the Twilio Voice AI Hackathon.
 
@@ -38,8 +38,14 @@ account, and [docs/testing.md](docs/testing.md) is the step-by-step live test pl
   haggle pauses, the other person is asked to hold, and your agent changes course.
 - **Trades as well as prices.** Agents swap things like pickup day and delivery for money.
 - **Hands-off mode.** Approve your limits once and your agent can close inside them without you.
+- **Your own terms.** Sellers can add up to two, such as "chair included" or "no chair".
+- **Shop around.** One agent haggles with three simulated sellers at once and brings back the best
+  deal for you to approve.
+- **From yes to handoff.** The buyer gets a four-digit code to give the seller at pickup, which
+  releases the payout. A reported problem freezes the money until it is settled or refunded.
+- **Replay.** After a deal, see the moments that moved the price.
 - **Practice alone.** Call in, say "practice" and haggle against a simulated seller.
-- **One final email** with the terms, approvals and receipt.
+- **One email with the whole deal**, then a short one when it is handed over or refunded.
 
 ## Why you can trust the agent
 
@@ -67,9 +73,19 @@ The baseline follows the strategy of the demo agents in
 simulated preferences, so the table compares strategies and does not predict results with real
 people.
 
+## How it copes with difficult callers
+
+`python -m hagglebot.rehearse --calls 300` puts simulated people on both phones who interrupt, mumble,
+change their minds, hang up and call back. It checks every call for a crossed limit, a private reply
+heard on the wrong phone, a deal without two yeses, or a call that never ends. The test suite runs
+120 of these calls every time.
+
 ## Limits today
 
-- Payments run in test mode only. Live Stripe keys are refused.
+- Payments run in test mode by default. Real charges need a live key and a separate switch, and
+  [docs/setup.md](docs/setup.md) lists what to sort out first.
+- If a buyer reports a problem, the two people settle it themselves. Nobody reviews disputes.
+- Shopping around works with simulated sellers only.
 - Live calls are held in one process, so run a single worker. A restart cancels haggles in progress
   and releases their holds.
 - Outbound calls reach US and Canadian numbers only.

@@ -27,7 +27,7 @@ All times are Pacific.
 - **Never commit or post a key.** Keys go in `.env` on your laptop or in the host's settings. The
   repository is public.
 - Leave phone numbers, email addresses and private deal links out of commits, issues and screenshots.
-- Use Stripe **test** keys only. The server refuses live ones.
+- Use Stripe **test** keys only, and leave `ENABLE_LIVE_PAYMENTS` off.
 - Work on your own branch, `testing`. Don't push to `main` or `hagglebot` directly, and never
   force-push.
 
@@ -100,10 +100,15 @@ cd backend && uv run uvicorn hagglebot.main:app --port 8000 --env-file ../.env
    then **Pick up here**. Listen to the haggle, type `hold firm` once, and say yes at the end.
 
 **You should see** both agents trade offers, the chart lines close in, and a deal page with a simulated
-payment. If this fails, fix it before going on, because everything else builds on it.
+payment, a handoff code and a replay. If this fails, fix it before going on, because everything else builds on it.
 
 - [ ] Automated tests pass
 - [ ] Browser haggle finishes
+
+Then press **Shop around** on the home page with a limit of 230. Three labelled simulated sellers should
+haggle side by side, and you can take one deal.
+
+- [ ] Shop around finishes
 
 ## Part 3. Connect a real phone number (30 minutes)
 
@@ -205,12 +210,15 @@ less exact.
 **Pass:** both phones play the same lines, and no line starts before the last one has finished on both.
 A small echo between the phones is normal.
 
+After the call, search the log for `call quality`. `phones_apart_seconds` should be under 1 and
+`silence_seconds` under 2. Write both down.
+
 **Also try:** keying in the code while the greeting is still talking. It should work.
 
 ### Test 5. Private whisper
 
 During a two-phone haggle, move the phones apart. The buyer says "offer two hundred". On a later try,
-use "hold firm".
+use "hold firm", and then "go a bit higher".
 
 **Pass:** the haggle pauses, the buyer hears their own agent confirm, and the next offer follows the
 instruction. The seller never hears the buyer's words or the reply. If the pause is long, the seller
@@ -231,6 +239,8 @@ repeat it without calling back.
 
 **Pass:** the other person hears that the line was lost. The haggle continues after a return, and ends
 with nobody charged if there is none.
+
+Then hang up right after "Do you accept?" and call back. You should hear the question again.
 
 ### Test 8. Saying no, and silence
 
@@ -295,6 +305,30 @@ the deal, it shows only the agreed price captured and the rest released.
 
 Then finish a deal with "no". The hold should show as **canceled**.
 
+### Handoff, payout and refund
+
+Turn on **Connect** in Stripe's test dashboard first.
+
+1. After a paid deal, open the seller's page and press **Set up my payout account**. Fill in Stripe's form
+   with its test values. You should return to the deal page.
+2. The buyer reads out their four-digit code. The seller types it and presses **Confirm handoff**.
+3. On a second paid deal, the buyer presses **Something's wrong** and the seller presses **Cancel and
+   refund**.
+4. On a third, choose **Pay in person** in the brief, then pay from the buyer's page after the deal.
+
+**Pass:** the first deal shows a transfer to the seller in Stripe for the price less Stripe's fee. The
+second shows a refund and no transfer. The third shows one charge. Both people get a closing email.
+
+**If the payout doesn't go through:** search the log for `payout for`. The seller's page offers **Send my
+payout** to try again.
+
+### A seller's own term
+
+List an oak desk with your own term, "Chair", and the choices "Chair included" and "No chair". Haggle by
+phone and whisper "I'd like the chair".
+
+**Pass:** the agents say the term clearly and trade it against the price.
+
 ### SendGrid
 
 Create an account at https://sendgrid.com, verify a single sender address, and make an API key that can
@@ -353,6 +387,8 @@ Copy this table into a new file, `docs/test-results.md`, and fill it in.
 | 9. Private limits | | |
 | Language model | | |
 | Stripe hold, charge and release | | |
+| Handoff, payout and refund | | |
+| A seller's own term | | |
 | Emails | | |
 | Hands-off and Call me | | |
 | Hosted version | | |
@@ -427,7 +463,7 @@ When a test fails:
 3. Run the backend tests, ruff and the frontend build.
 4. Tell me which live test to repeat.
 
-Keep the eight rules in CLAUDE.md. In particular, never let the language model choose a price or see a
+Keep the ten rules in CLAUDE.md. In particular, never let the language model choose a price or see a
 private limit. Never print, ask for or commit a key. I keep those in .env myself.
 
 Keep docs/test-results.md up to date as we go. Show me the changes and let me run the commit and push

@@ -49,7 +49,25 @@ two controls.
 
 - Pick **Enter a Stripe test card myself** and use `4242 4242 4242 4242`, any future date and any
   CVC. The payment should appear in Stripe's test dashboard as uncaptured, then as a partial capture.
+- To test payouts, turn on **Connect** in Stripe's test dashboard. The seller then presses **Set up my
+  payout account** and fills in Stripe's test form.
+- Add a webhook in Stripe for `checkout.session.completed`, pointing to
+  `https://YOUR-ADDRESS/stripe/webhook`, and put its signing secret in `STRIPE_WEBHOOK_SECRET`. It covers
+  buyers who close the tab after paying.
 - Without a mail account, emails are saved as files in `data/outbox`.
+
+## Real money
+
+Leave this off for the hackathon. The server charges real cards only when `STRIPE_SECRET_KEY` is a live
+key, `ENABLE_LIVE_PAYMENTS=true` and `STRIPE_WEBHOOK_SECRET` is set. With only some of these it refuses
+to start. Settle these first:
+
+- Stripe has approved your account for Connect payouts to sellers.
+- You have terms, a refund policy and a privacy notice, and you know which rules on handling other
+  people's money apply to you.
+- Someone answers problem reports. A card hold lasts about a week, and a cardholder can dispute a charge
+  for months after the seller was paid.
+- You have run a small deal of your own, a refund and a payout with a live card.
 
 ## Costs and safety
 

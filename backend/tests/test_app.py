@@ -409,6 +409,8 @@ def test_market_finds_the_best_of_several_sellers_and_closes_one(client):
     view = client.get("/api/me", headers=auth(deal["token"])).json()
     assert view["status"] == "PAID" and view["terms"] == best["terms"]
     assert client.post(path, json={"seller": market["best"]}).status_code == 409
+    after = post(client, deal["token"], "problem", {"note": "It never came"}).json()
+    assert after["handoff"]["state"] == "REFUNDED", "a simulated seller refunds at once"
 
 
 def test_market_with_a_hopeless_limit_makes_no_deal(client):

@@ -9,8 +9,9 @@ Aim for under three minutes. Show two real phones, with the view-only page on a 
 3. **Haggle (60 s).** Let the agents talk. Keep the chart in shot as the two lines close in.
 4. **Whisper (25 s).** The buyer says "I can pick it up tonight". The seller hears "One moment, I'm
    checking with my client", and the next offer trades pickup for price.
-5. **Close (20 s).** Both say yes. Show the charge, the released part of the hold and the email.
-6. **How (25 s).** One diagram. Code picks every number, the model only finds the words, and the
+5. **Close (25 s).** Both say yes. Show the charge, the released part of the hold and the replay. The
+   seller types the buyer's handoff code and the payout goes out.
+6. **How (20 s).** One diagram. Code picks every number, the model only finds the words, and the
    model never knows the limit.
 7. **Hands-off (10 s).** Show one deal that closed while nobody was on the line.
 
@@ -19,5 +20,6 @@ Aim for under three minutes. Show two real phones, with the view-only page on a 
 - **By phone:** call the number and say "practice".
 - **In the browser:** open the site, choose the couch and press **Pick up here**. No sign-up, card or
   second person is needed.
+- **Three sellers at once:** press **Shop around** on the home page.
 - After practice, the page shows the simulated seller's real lowest price, so you can see how well
   you did.

@@ -17,13 +17,17 @@ carries over PACT's principles and keeps compatible field names so the two can m
 5. Agents may bargain hard but may not invent facts, such as rival buyers.
 6. Money is integer minor units (cents), never float.
 7. A deal is `PAID` only after the payment provider confirms the capture.
-8. Payments run in test mode. Live Stripe keys are refused.
+8. Payments run in test mode unless `ENABLE_LIVE_PAYMENTS` is on and a live key is set. Both are
+   needed. Practice and simulated deals never touch real money.
+9. Money leaves the platform once: to the seller after the handoff, or back to the buyer.
+10. Simulated sellers are always labelled as simulated.
 
 ## Commands
 
 ```bash
 cd backend && uv sync --extra test && uv run pytest -q
 cd backend && uv run python -m hagglebot.play
+cd backend && uv run python -m hagglebot.rehearse --calls 300
 cd backend && uv run uvicorn hagglebot.main:app --reload
 cd frontend && npm ci && npm run build
 ```

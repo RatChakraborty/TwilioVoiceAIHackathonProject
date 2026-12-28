@@ -11,7 +11,7 @@
    engine.py ──► guard.py ──► table.py ──► speech.py ──► both phones
    picks a move   checks it   records it   words it, then checks the words
                                │
-                     deals.py: hold, charge, email
+                     deals.py: hold, charge, email ──► handoff.py: payout or refund
 ```
 
 ## One turn
@@ -43,17 +43,54 @@ away, because the instruction may change it. If the exchange lasts longer than t
 other person hears "One moment, I'm checking with my client." Raising a limit needs a second yes.
 Noise with no words resumes after a few seconds.
 
+Vague requests work without the language model. "Go a bit lower" moves the next offer by a set step,
+and an offer that was already made is never made worse.
+
 An amount counts only if a rule-based parser also heard it, so a language model cannot invent one.
 
 ## Agreement and payment
 
 A proposal has a version and a SHA-256 digest of its terms. Each approval names that digest. In
 hands-off mode, the approval is the mandate that the person confirmed beforehand. A yes spoken before
-the question is ignored.
+the question does not count, and the agent asks again. A caller who drops at the final question has
+45 seconds to return and hear it again.
 
 The card hold equals the buyer's limit, so the card network enforces the budget a second time. After
 both approvals the agreed price is captured and the rest is released. A deal is marked paid only
 when the provider confirms that exact amount.
+
+## After the yes
+
+```
+ WAITING ──► COMPLETE     the buyer confirms, or the seller enters the buyer's code
+    │  ▲
+    ▼  │
+ PROBLEM ──► REFUNDED     the seller gives the money back
+```
+
+The charge goes to the platform's Stripe account. When the handoff is confirmed, the seller receives
+the price less the card fee that Stripe reports for that charge. The seller's bank details go straight
+to Stripe and never reach this server. A seller who sets up their account late is paid then. The seller
+has five tries at the code, and payouts and refunds each carry a fixed idempotency key.
+
+An unpaid deal can be paid later from the buyer's page. Stripe's webhook only prompts the server to
+look again, and the state always comes from Stripe's API.
+
+## Several sellers at once
+
+`market.py` runs three tables in turn. When one seller agrees, the buyer's limit at the other tables
+tightens by what that deal already gains, so another seller has to beat it. The agent never mentions
+the other sellers. All of them stay open until the person picks one, and only one can be taken.
+
+## Replay
+
+`replay.py` builds the turning points from the moves everyone heard. A person's own page adds the
+effect of their whispers and the distance to their own limit. The other side's limit is never used.
+
+## Call quality
+
+Each call logs one line, `call quality`, with the silence between lines, how far apart the phones
+finished and how long the writing and whispers took. It holds no words or prices.
 
 ## Privacy
 

@@ -439,6 +439,8 @@ class Deals:
         async with deal.lock:
             self._after_deal(deal).report(note)
             deal.table.audit.add("problem_reported", "buyer")
+        if deal.people["seller"].simulated and deal.table.status == "PAID":
+            await self.refund(deal)  # Nobody is there to answer, so the money goes straight back.
         self.changed(deal)
 
     async def refund(self, deal: Deal) -> None:
