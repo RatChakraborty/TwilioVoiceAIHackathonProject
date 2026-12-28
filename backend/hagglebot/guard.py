@@ -1,0 +1,99 @@
+"""Rules enforced outside both the engine and the language model."""
+
+import re
+
+from .domain import Listing, Mandate, Move, Terms
+
+
+class Blocked(Exception):
+    """A move broke a rule and must not be spoken or stored. The reason is host-only."""
+
+
+def check_terms(terms: Terms, mandate: Mandate, listing: Listing, shared: dict[str, list[str]]):
+    if terms.price_minor <= 0:
+        raise Blocked("price must be positive")
+    if set(terms.options) != {i.id for i in listing.issues}:
+        raise Blocked("terms must settle every issue exactly once")
+    if any(option not in shared.get(issue, []) for issue, option in terms.options.items()):
+        raise Blocked("option is not acceptable to both sides")
+    if mandate.surplus(terms) < 0:
+        raise Blocked(f"{mandate.role} limit exceeded")
+
+
+def check_move(
+    move: Move,
+    mandate: Mandate,
+    listing: Listing,
+    shared: dict[str, list[str]],
+    history: list[Move],
+) -> Move:
+    if move.role != mandate.role:
+        raise Blocked("move does not belong to this mandate")
+    if history and history[-1].role == move.role:
+        raise Blocked("it is the other side's turn")
+    if history and history[-1].action != "offer":
+        raise Blocked("the haggle is already over")
+    if move.action == "walk":
+        return move
+    check_terms(move.terms, mandate, listing, shared)
+    if move.alternative:
+        check_terms(move.alternative, mandate, listing, shared)
+    if move.action == "accept":
+        latest = history[-1] if history else None
+        if latest is None or move.terms not in (latest.terms, latest.alternative):
+            raise Blocked("acceptance does not match an offer on the table")
+    return move
+
+
+# Claims an agent has no evidence for. Bluffing about facts is not haggling.
+INVENTED = re.compile(
+    r"\b(?:(?:an?)?other|different|second|several|multiple|lots of|plenty of|more)\s+"
+    r"(?:\w+\s+)?(?:buyers?|sellers?|offers?|people|bids?|bidders?|inquiries)\b"
+    r"|\b(?:someone|somebody|anyone|people) else\b|\bcompeting\b|\bhigher offer\b|\blower offer\b"
+    r"|\bgoing fast\b|\bmarket (?:value|price|rate)\b|\bworth (?:at least|over|more)\b",
+    re.IGNORECASE,
+)
+# Phrases that point at a private limit, whatever number follows.
+PRIVATE = re.compile(
+    r"\b(?:budget|floor|reserv(?:e|ation)|bottom line|maximum|minimum|max|"
+    r"at most|at least|limit|walk[- ]away|(?:highest|lowest|most|least|best) (?:i|we|she|he|they)"
+    r"(?:'ll| will| can| could)?|can(?:'t|not) go (?:any )?(?:higher|lower|above|below|over|under))\b",
+    re.IGNORECASE,
+)
+MONEY = re.compile(r"\$\s*(\d[\d,]*(?:\.\d{1,2})?)")
+NUMBER = re.compile(r"(?<![\w$.,])(\d[\d,]*(?:\.\d+)?)(?![\w%])")
+SPELLED = re.compile(
+    r"\b(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|grand)\b",
+    re.IGNORECASE,
+)
+
+
+def _cents(text: str) -> int:
+    return round(float(text.replace(",", "")) * 100)
+
+
+def check_speech(text: str, move: Move, public_text: str, max_chars: int = 320) -> str | None:
+    """Return why a generated line is unusable, or None when it is safe to say.
+
+    Every amount must belong to this move, and every main amount must actually be said. Other
+    figures are allowed only if the public listing contains them.
+    """
+    if not text.strip() or len(text) > max_chars:
+        return "length"
+    if INVENTED.search(text) and not INVENTED.search(public_text):
+        return "invented claim"
+    if PRIVATE.search(text):
+        return "private language"
+    allowed = {t.price_minor for t in (move.terms, move.alternative) if t}
+    said = {_cents(m) for m in MONEY.findall(text)}
+    if not said <= allowed:
+        return "wrong amount"
+    if move.action != "walk" and not allowed <= said:
+        return "missing amount"
+    public_numbers = set(NUMBER.findall(public_text))
+    bare = NUMBER.findall(MONEY.sub(" ", text))
+    if any(n not in public_numbers and _cents(n) not in allowed for n in bare):
+        return "unsupported number"
+    if SPELLED.search(text) and not SPELLED.search(public_text):
+        return "spelled number"
+    return None
