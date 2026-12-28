@@ -1,0 +1,258 @@
+"""Web app: private pages for each person, a public live view, and Twilio's endpoints."""
+
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Annotated, Literal
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field
+
+from .call import Call
+from .config import Settings
+from .deals import Deal, Deals, Payment, Person, valid_email
+from .domain import MAX_MINOR, Listing, Mandate, Role, Style
+from .payments import PaymentError
+from .phone import CallError, Phone, router
+from .samples import HANDOFF, PICKUP, SAMPLES
+from .table import TableError
+
+logging.basicConfig(level=logging.INFO)
+FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+
+
+class Input(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class PracticeInput(Input):
+    sample: Literal["couch", "bike"] = "couch"
+    name: str = Field(default="", max_length=60)
+    email: str = Field(default="", max_length=200)
+
+
+class ListingInput(Input):
+    title: str = Field(min_length=2, max_length=80)
+    description: str = Field(default="", max_length=600)
+    asking_minor: int = Field(ge=100, le=MAX_MINOR)
+    facts: list[Annotated[str, Field(max_length=200)]] = Field(default_factory=list, max_length=8)
+    name: str = Field(default="", max_length=60)
+    email: str = Field(default="", max_length=200)
+
+
+class MandateInput(Input):
+    limit_minor: int = Field(ge=100, le=MAX_MINOR)
+    values: dict[str, dict[str, Annotated[int, Field(ge=0, le=MAX_MINOR)]]]
+    style: Style = "friendly"
+    auto_close: bool = False
+    # "card" opens Stripe's card page. "test_card" skips it.
+    payment: Payment = "none"
+
+
+class ContactInput(Input):
+    name: str | None = Field(default=None, max_length=60)
+    email: str | None = Field(default=None, max_length=200)
+
+
+class CallInput(Input):
+    phone: str = Field(max_length=20)
+    # The person must ask for the call themselves.
+    consent: Literal[True]
+
+
+def create_app(settings: Settings | None = None, deals: Deals | None = None) -> FastAPI:
+    settings = settings or Settings()
+    deals = deals or Deals(settings)
+    phone = Phone(settings, deals)
+    if phone.can_call:
+        deals.call_with_result = phone.ring_with_result
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        await deals.restore()
+        yield
+        await deals.close()
+
+    app = FastAPI(title="Hagglebot", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app.state.deals = deals
+    app.state.phone = phone
+    app.include_router(router(phone))
+
+    @app.exception_handler(TableError)
+    @app.exception_handler(PaymentError)
+    @app.exception_handler(CallError)
+    async def refused(request: Request, error: Exception):
+        return JSONResponse({"detail": str(error)}, status_code=409)
+
+    @app.middleware("http")
+    async def headers(request: Request, call_next):
+        if int(request.headers.get("content-length") or 0) > 20_000:
+            return JSONResponse({"detail": "request is too large"}, status_code=413)
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Frame-Options"] = "DENY"
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    def me(authorization: Annotated[str, Header()] = "") -> tuple[Deal, Role]:
+        found = deals.by_token(authorization.removeprefix("Bearer ").strip())
+        if not found:
+            raise HTTPException(401, "this link is not valid")
+        return found
+
+    Me = Annotated[tuple[Deal, Role], Depends(me)]
+
+    def checked_email(value: str) -> str:
+        value = value.strip()
+        if value and not valid_email(value):
+            raise HTTPException(422, "that email address doesn't look right")
+        return value
+
+    @app.get("/api/config")
+    async def config():
+        return {
+            "phone_number": settings.twilio_number if settings.twilio_ready else None,
+            "outbound_calls": phone.can_call,
+            "browser_phone": settings.browser_phone,
+            "payments": deals.payments.name,
+            "email": settings.mail_ready,
+            "model": settings.llm_ready,
+            "samples": {k: make()[0].model_dump() for k, make in SAMPLES.items()},
+        }
+
+    @app.post("/api/practice", status_code=201)
+    async def practice(data: PracticeInput):
+        deal = deals.create_practice(data.sample, data.name.strip(), checked_email(data.email))
+        return {"deal_id": deal.id, "token": deal.people["buyer"].token}
+
+    @app.post("/api/deals", status_code=201)
+    async def create(data: ListingInput):
+        listing = Listing(
+            title=" ".join(data.title.split()),
+            description=data.description.strip(),
+            asking_minor=data.asking_minor,
+            issues=[PICKUP, HANDOFF],
+            facts=[f.strip() for f in data.facts if f.strip()],
+        )
+        people = {
+            "seller": Person(name=data.name.strip(), email=checked_email(data.email)),
+            "buyer": Person(),
+        }
+        deal = deals.create(listing, people)
+        return {
+            "deal_id": deal.id,
+            "token": deal.people["seller"].token,
+            "buyer_token": deal.people["buyer"].token,
+        }
+
+    @app.get("/api/me")
+    async def mine(who: Me):
+        return deals.view(*who)
+
+    @app.get("/api/deals/{deal_id}")
+    async def public(deal_id: str):
+        if deal_id not in deals.deals:
+            raise HTTPException(404, "no such deal")
+        return deals.view(deals.deals[deal_id])
+
+    @app.post("/api/me/contact")
+    async def contact(data: ContactInput, who: Me):
+        deal, role = who
+        if data.name is not None:
+            deal.people[role].name = data.name.strip()
+        if data.email is not None:
+            deal.people[role].email = checked_email(data.email)
+        deals.changed(deal)
+        return deals.view(deal, role)
+
+    @app.post("/api/me/mandate")
+    async def mandate(data: MandateInput, who: Me):
+        deal, role = who
+        back = f"{settings.public_url}/#/me/{deal.people[role].token}"
+        chosen = Mandate(role=role, **data.model_dump(exclude={"payment"}))
+        await deals.seat(deal, chosen, data.payment, back)
+        return deals.view(deal, role)
+
+    @app.post("/api/me/hold/refresh")
+    async def refresh(who: Me):
+        await deals.refresh_hold(who[0])
+        return deals.view(*who)
+
+    @app.post("/api/me/call")
+    async def call_me(data: CallInput, who: Me):
+        deal, role = who
+        deal.people[role].phone = data.phone.strip()
+        await phone.ring(deal, role)
+        return {"calling": True}
+
+    @app.get("/api/me/record")
+    async def record(who: Me):
+        return who[0].table.record()
+
+    @app.websocket("/watch")
+    async def watch(socket: WebSocket):
+        """Pushes a fresh view after every change. The token arrives in a message, not the URL."""
+        await socket.accept()
+        changed = asyncio.Event()
+        changed.set()
+        deal = None
+        try:
+            hello = await asyncio.wait_for(socket.receive_json(), 10)
+            viewer = "public"
+            if token := str(hello.get("token", "")):
+                deal, viewer = deals.by_token(token) or (None, "")
+            else:
+                deal = deals.deals.get(str(hello.get("deal_id", "")))
+            if deal is None:
+                await socket.close(4404)
+                return
+            deals.watchers.setdefault(deal.id, set()).add(changed.set)
+            gone = asyncio.create_task(socket.receive_text())
+            while not gone.done():
+                changed.clear()
+                await socket.send_json(deals.view(deal, viewer))
+                waiter = asyncio.create_task(changed.wait())
+                await asyncio.wait({waiter, gone}, return_when=asyncio.FIRST_COMPLETED)
+                waiter.cancel()
+            gone.exception()
+        except (WebSocketDisconnect, TimeoutError, ValueError, RuntimeError, AttributeError):
+            pass
+        finally:
+            if deal is not None:
+                deals.watchers.get(deal.id, set()).discard(changed.set)
+
+    @app.websocket("/relay")
+    async def relay(socket: WebSocket):
+        """Conversation Relay. Twilio signs its connection. The browser phone needs a deal link."""
+        genuine = settings.twilio_ready and phone.socket_is_genuine(socket)
+        if not genuine and not settings.browser_phone:
+            await socket.close(4403)
+            return
+        await socket.accept()
+        call = Call(deals, socket.send_json, browser=not genuine)
+        try:
+            while True:
+                message = await socket.receive_json()
+                if isinstance(message, dict):
+                    await call.on_message(message)
+        except (WebSocketDisconnect, ValueError, RuntimeError):
+            pass
+        finally:
+            await call.closed()
+
+    if FRONTEND.is_dir():
+        app.mount("/assets", StaticFiles(directory=FRONTEND / "assets"), name="assets")
+
+        @app.get("/{path:path}")
+        async def page(path: str):
+            return FileResponse(FRONTEND / "index.html")
+
+    return app
+
+
+app = create_app()
