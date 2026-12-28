@@ -18,6 +18,8 @@ if TYPE_CHECKING:
     from .table import Table
 
 TACTICS = ("steady", "small", "big", "hold", "take")
+# A deal the host had to propose counts for less, or both agents learn to stall and wait for it.
+HOSTED = 0.25
 # How much each style cares about the other side's gain, next to its own.
 CARE = {"friendly": 0.5, "charming": 0.3, "tough": 0.1}
 
@@ -149,11 +151,13 @@ def learn(
             continue
         where = situation(mandates[role], history, listing)
         for name, move in menu.items():
+            hosted = False
             if move.action == "offer":
-                terms, *_ = play(listing, mandates, index, both, [*history, move])
+                terms, _, hosted = play(listing, mandates, index, both, [*history, move])
             else:
                 terms = move.terms if move.action == "accept" else None
             value = worth(mandates[role], mandates[other(role)], terms, listing.asking_minor)
+            value *= HOSTED if hosted else 1
             cell = totals[where][name]
             cell[0] += value
             cell[1] += 1
