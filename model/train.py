@@ -34,7 +34,7 @@ rows = []
 for line in open(args.data):
     row = json.loads(line)
     ask = tokenizer(row["prompt"], add_special_tokens=False)["input_ids"]
-    rows.append((ask, [*tokenizer(row["code"], add_special_tokens=False)["input_ids"], end]))
+    rows.append((ask, [*tokenizer(row["answer"], add_special_tokens=False)["input_ids"], end]))
 held, rows = rows[:400], rows[400:]
 
 # Sentences of similar length go together, so little work is spent on padding.

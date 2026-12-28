@@ -460,8 +460,82 @@ class Scene:
         return self.rng.choice(["no, ", "nope, ", "no no, "]) + said, {"answer": "no", **meant}
 
 
+THINKING = split("|||||well|um|probably|I guess|let me see|hmm|I'd say|honestly|okay|oh|maybe|I think|let's say|so")
+ALSO_LIMIT = split("{n}|{n}|{n}|{n} I suppose|{n} at a push|{n}, no more|{n} would be fine|call it {n}|{n} is what I have in mind|{n} let's say")
+SOFT = split(
+    "but {y} is okay too|but {y} could work|though {y} is fine|and {y} if there's no other way|but I can manage {y}|"
+    "but either is all right|but I'm flexible|though I don't mind really"
+)
+EITHER = split(
+    "either|either is fine|both work|both are fine|doesn't matter|I don't mind|whatever is easier for them|"
+    "no preference|any of those|I'm flexible|whichever they like|up to them|I'm okay with both|makes no difference to me|"
+    "all the same to me|they can choose|I really don't care which|let them pick|any time works|anything goes"
+)
+NO_ANSWER = split(
+    "what do you mean|can you say that again|sorry, what was the question|I'm not sure|I don't know|what are the options|"
+    "hang on a second|let me check|what would you do|hello|is it still available|can I think about it|um|"
+    "how old is it|who else is on the call|give me a minute|let me ask my partner|what do people normally say"
+)
+
+
+def brief(scene: Scene) -> tuple[str, dict, str]:
+    """An answer to one of the questions asked before the haggle."""
+    rng = scene.rng
+    lead = rng.choice(THINKING)
+    kind = rng.choices(["limit", "issue", "style"], [5, 7, 3])[0]
+    if kind == "issue" and not scene.listing.issues:
+        kind = "limit"
+    if rng.random() < 0.08:
+        about = {"limit": "limit", "style": "style"}.get(kind) or rng.choice(scene.listing.issues).label
+        return rng.choice(NO_ANSWER), {}, about
+    if kind == "limit":
+        n, m = scene.amount(), scene.amount()
+        roll = rng.random()
+        if roll < 0.12:  # An old price first, then the answer.
+            old = rng.choice(["I paid {m} for it", "it was {m} new", "the last one cost me {m}", "I saw one for {m}"])
+            joint = rng.choice([", so ", ", but ", ". ", " and I'd say "])
+            said = old.format(m=spoken(m, rng)) + joint + spoken(n, rng)
+        elif roll < 0.24:  # Someone talks themselves into a better number. The further one counts.
+            low, high = sorted((n, m))
+            first, last = (low, high) if scene.role == "buyer" else (high, low)
+            join = rng.choice([" but I could go to ", ", maybe ", ", or up to ", ", at a stretch ", " though really "])
+            if scene.role == "seller":
+                join = join.replace("or up to", "or down to")
+            said, n = rng.choice(["I'd like ", "I was hoping for ", "ideally ", ""]) + spoken(first, rng) + join + spoken(last, rng), last
+        else:
+            bank = ALSO_LIMIT if rng.random() < 0.6 else BUY_LIMIT if scene.role == "buyer" else SELL_LIMIT
+            said = rng.choice(bank).format(n=spoken(n, rng))
+        return f"{lead} {said}".strip(), {"limit": n}, "limit"
+    if kind == "style":
+        style = rng.choice(["friendly", "tough", "charming"])
+        said = rng.choice([scene.pick(style), style, f"{style} please", f"let's go with {style}", f"be {style}"])
+        return f"{lead} {said}".strip(), {"style": style}, "style"
+    number = rng.randrange(len(scene.listing.issues))
+    start = sum(len(i.options) for i in scene.listing.issues[:number])
+    issue = scene.listing.issues[number]
+    first = rng.randrange(2)
+    a, b = LETTERS[start + first], LETTERS[start + 1 - first]
+    yes, no = scene.banks[start + first][:2]
+    label = issue.options[first].label
+    roll = rng.random()
+    if roll < 0.22:
+        return f"{lead} {rng.choice(EITHER)}".strip(), {"want": a + b}, issue.label
+    if roll < 0.4:
+        soft = rng.choice(SOFT).format(y=issue.options[1 - first].label)
+        wish = rng.choice([f"I'd prefer {label}", f"{label} is better", f"ideally {label}", rng.choice(yes)])
+        return f"{lead} {wish}, {soft}".strip(), {"want": a + b, "prefer": a}, issue.label
+    if roll < 0.6 and no:
+        return f"{lead} {rng.choice(no)}".strip(), {"refuse": a}, issue.label
+    said = rng.choice([rng.choice(yes), rng.choice(yes), label, f"{label} please", f"only {label}"])
+    return f"{lead} {said}".strip(), {"want": a, "refuse": b}, issue.label
+
+
 def example(rng: random.Random) -> dict | None:
     scene = Scene(rng)
+    if rng.random() < 0.3:
+        said, meant, about = brief(scene)
+        said = re.sub(r"[.,?]", "", said).lower() if rng.random() < 0.5 else said
+        return finish(scene, said, meant, about)
     asked = "yes or no" if rng.random() < 0.2 else "nothing"
     if asked == "yes or no":
         said, meant = scene.answer()
@@ -485,12 +559,16 @@ def example(rng: random.Random) -> dict | None:
         said = re.sub(r"[.,?]", "", said).lower()
     elif rng.random() < 0.6:
         said = said[:1].upper() + said[1:] + rng.choice([".", ".", "", "!"])
+    return finish(scene, said, meant, asked)
+
+
+def finish(scene: Scene, said: str, meant: dict, asked: str) -> dict | None:
     heard = [money_text(m) for m in amounts(said)]
     if any(str(meant[k]) not in heard for k in ("counter", "limit", "worth") if k in meant):
         return None  # The money parser reads this one differently, so it can't be a fair example.
     return {
         "prompt": prompt(said, scene.listing, scene.role, asked),
-        "code": write(meant),
+        "answer": write(meant),
         "said": said,
     }
 
@@ -506,7 +584,7 @@ def make(count: int, seed: int) -> list[dict]:
     rows, seen, dropped = [], set(), 0
     while len(rows) < count:
         row = example(rng)
-        if row is None or (row["prompt"], row["code"]) in seen:
+        if row is None or (row["prompt"], row["answer"]) in seen:
             continue
         mine = words(row["said"])
         close = " ".join(sorted(mine)) in exact or (
@@ -515,7 +593,7 @@ def make(count: int, seed: int) -> list[dict]:
         if close:
             dropped += 1
             continue
-        seen.add((row["prompt"], row["code"]))
+        seen.add((row["prompt"], row["answer"]))
         rows.append(row)
     print(f"{len(rows)} examples, {dropped} dropped for being too close to the test", file=sys.stderr)
     return rows
