@@ -1,0 +1,54 @@
+import "@fontsource-variable/bricolage-grotesque";
+import { StrictMode, useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { type Config, call } from "./api";
+import { DealPage } from "./DealPage";
+import { Home, NewDeal } from "./Start";
+import "./styles.css";
+
+function App() {
+  const [hash, setHash] = useState(location.hash);
+  const [config, setConfig] = useState<Config | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const changed = () => {
+      setHash(location.hash);
+      scrollTo(0, 0);
+    };
+    addEventListener("hashchange", changed);
+    call<Config>("/config").then(setConfig, () => setFailed(true));
+    return () => removeEventListener("hashchange", changed);
+  }, []);
+
+  const [, page = "", key = ""] = hash.split("/");
+  let body = <p className="quiet">Loading…</p>;
+  if (failed) body = <p className="problem">The server isn't answering. Please reload the page.</p>;
+  else if (config && page === "new") body = <NewDeal />;
+  else if (config && page === "me") body = <DealPage key={key} token={key} config={config} />;
+  else if (config && page === "deal") body = <DealPage key={key} dealId={key} config={config} />;
+  else if (config) body = <Home config={config} />;
+
+  return (
+    <>
+      <header className="top">
+        <a href="#/" className="brand">
+          <span className="logo" aria-hidden="true" />
+          Hagglebot
+        </a>
+        <a href="#/new">Sell something</a>
+      </header>
+      <main>{body}</main>
+      <footer>
+        Hagglebot's agents are AI. Payments run in test mode, so no real money moves.
+      </footer>
+    </>
+  );
+}
+
+const root = document.getElementById("root");
+if (root)
+  createRoot(root).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
