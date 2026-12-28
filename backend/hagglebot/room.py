@@ -232,13 +232,14 @@ class Room:
         async with self._locks[role]:
             if self.table.status == "NEGOTIATING":
                 await self._whisper(role, text, said_at)
-            elif (
-                self.table.status == "PROPOSED"
-                and self.asking
-                and not self._too_soon(role, said_at)
-            ):
-                # A yes said before the question was asked does not count.
-                await self._answer(role, text)
+            elif self.table.status == "PROPOSED" and self.asking:
+                if not self._too_soon(role, said_at):
+                    await self._answer(role, text)
+                elif role in self.table.waiting_on():
+                    # A yes from before the question does not count, but it still gets a reply.
+                    await self.legs[role].tell(
+                        f"Just checking, do you accept {self._terms_text()}?"
+                    )
 
     def _too_soon(self, role: Role, said_at: float) -> bool:
         asked = self._asked_at.get(role)
@@ -339,6 +340,7 @@ class Room:
                     self._cancel("a caller did not return")
                     return
                 # Someone who dropped may have missed the question, so ask again.
+                self._asked_at.update(dict.fromkeys(absent, clock()))
                 await asyncio.gather(
                     *(self.legs[r].tell(question) for r in absent if self._here(r))
                 )

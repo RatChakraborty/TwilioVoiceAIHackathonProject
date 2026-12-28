@@ -54,7 +54,7 @@ def _seat(index: int, buyer: Mandate) -> Table:
         asking_minor=seller["asking"],
         issues=[PICKUP, HANDOFF],
     )
-    table = Table(secrets.token_urlsafe(9), listing)
+    table = Table(secrets.token_urlsafe(9), listing, seed=index)
     table.seat(buyer)
     table.seat(
         Mandate(

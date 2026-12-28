@@ -212,6 +212,19 @@ async def test_an_early_yes_does_not_count():
     assert any("Do you accept" in line for line in buyer.lines)
 
 
+async def test_a_yes_that_comes_too_fast_gets_a_reply():
+    buyer = Phone("buyer")
+    room = build(buyer, simulated=["seller"])
+
+    def rush(event):
+        if event["kind"] == "proposed":
+            asyncio.get_running_loop().create_task(room.hear("buyer", "yes"))
+
+    room.on_change = rush
+    buyer.when("Just checking, do you accept", "yes")
+    assert (await finish(room)).status == "ACCEPTED"
+
+
 async def test_silence_at_the_end_is_not_a_yes():
     assert (await finish(build(Phone("buyer"), simulated=["seller"]))).status == "CANCELLED"
 
