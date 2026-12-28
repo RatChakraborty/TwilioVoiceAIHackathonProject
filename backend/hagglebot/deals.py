@@ -17,6 +17,7 @@ from .listen import Listener
 from .llm import Model
 from .mailer import ADDRESS, Mailer, compose
 from .payments import Hold, PaymentError, Payments, SimulatedPayments, StripePayments
+from .replay import turning_points
 from .room import Room
 from .samples import SAMPLES
 from .speech import Speaker
@@ -369,6 +370,7 @@ class Deals:
             "lines": room.lines if room else deal.lines,
             "payment": payment,
             "mail": deal.mail.get(viewer),
+            "replay": turning_points(table, viewer) if table.status in FINISHED else [],
             "reveal": self._reveal(deal) if viewer == "buyer" else None,
         }
         if viewer in deal.people:

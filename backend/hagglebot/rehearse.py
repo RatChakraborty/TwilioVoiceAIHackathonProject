@@ -90,6 +90,7 @@ class Caller:
     async def _say(self, text: str) -> None:
         """Speak, and remember which limits this person had been asked about when they said yes."""
         if YES.search(text):
+            self.said_yes |= any("Do you accept" in line for line in self.heard)
             asked = [line for line in self.heard if line.startswith("Just to be sure")]
             self.agreed += [amount for line in asked for amount in amounts(line)]
         await self.room.hear(self.role, text)

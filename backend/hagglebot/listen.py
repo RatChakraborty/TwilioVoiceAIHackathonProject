@@ -171,8 +171,12 @@ WORTH = re.compile(
 )
 
 
-def _option_words(option) -> list[str]:
-    label = [w for w in re.findall(r"[a-z]+", option.label.lower()) if len(w) > 3]
+def _option_words(option, issue) -> list[str]:
+    """Words that point at one option. Words shared with the other options tell us nothing."""
+    others = " ".join(o.label.lower() for o in issue.options if o.id != option.id)
+    label = [
+        w for w in re.findall(r"[a-z]+", option.label.lower()) if len(w) > 3 and w not in others
+    ]
     ignore = {"buyer", "seller", "with", "pickup", "included"}
     return [option.id.replace("_", " "), *option.keywords, *(w for w in label if w not in ignore)]
 
@@ -193,7 +197,7 @@ def wishes_by_rule(text: str, listing: Listing, focus: str | None = None) -> lis
         hits: list[OptionWish] = []
         for clause in clauses:
             for option in issue.options:
-                match = _mentions(clause, _option_words(option))
+                match = _mentions(clause, _option_words(option, issue))
                 if not match or any(h.option == option.id for h in hits):
                     continue
                 refused = bool(REFUSE.search(clause[: match.start()]))

@@ -13,11 +13,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .call import Call
 from .config import Settings
+from .custom import TermError, TermInput, build_issues, check_public
 from .deals import Deal, Deals, Payment, Person, valid_email
 from .domain import MAX_MINOR, Listing, Mandate, Role, Style
 from .payments import PaymentError
 from .phone import CallError, Phone, router
-from .samples import HANDOFF, PICKUP, SAMPLES
+from .samples import SAMPLES
 from .table import TableError
 
 logging.basicConfig(level=logging.INFO)
@@ -39,6 +40,11 @@ class ListingInput(Input):
     description: str = Field(default="", max_length=600)
     asking_minor: int = Field(ge=100, le=MAX_MINOR)
     facts: list[Annotated[str, Field(max_length=200)]] = Field(default_factory=list, max_length=8)
+    # Ready-made terms to include, and up to two of the seller's own.
+    standard: list[Literal["pickup", "handoff"]] = Field(
+        default=["pickup", "handoff"], max_length=2
+    )
+    terms: list[TermInput] = Field(default_factory=list, max_length=2)
     name: str = Field(default="", max_length=60)
     email: str = Field(default="", max_length=200)
 
@@ -81,6 +87,7 @@ def create_app(settings: Settings | None = None, deals: Deals | None = None) -> 
     app.state.phone = phone
     app.include_router(router(phone))
 
+    @app.exception_handler(TermError)
     @app.exception_handler(TableError)
     @app.exception_handler(PaymentError)
     @app.exception_handler(CallError)
@@ -136,8 +143,8 @@ def create_app(settings: Settings | None = None, deals: Deals | None = None) -> 
             title=" ".join(data.title.split()),
             description=data.description.strip(),
             asking_minor=data.asking_minor,
-            issues=[PICKUP, HANDOFF],
-            facts=[f.strip() for f in data.facts if f.strip()],
+            issues=build_issues(data.standard, data.terms),
+            facts=[check_public(f.strip()) for f in data.facts if f.strip()],
         )
         people = {
             "seller": Person(name=data.name.strip(), email=checked_email(data.email)),
