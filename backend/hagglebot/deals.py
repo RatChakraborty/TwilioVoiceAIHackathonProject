@@ -265,8 +265,8 @@ class Deals:
         if table.status == "ACCEPTED":
             note = await self._charge(deal)
             await self._send_mail(deal)
-            if any(status in ("sent", "saved") for status in deal.mail.values()):
-                note += " Your email is on its way."
+            if "sent" in deal.mail.values():
+                note += " The details are on their way by email."
             self._notify_by_phone(deal)
         elif deal.hold and deal.hold.status in ("HELD", "PENDING"):
             try:
@@ -355,6 +355,7 @@ class Deals:
             "names": {r: p.name for r, p in deal.people.items()},
             "connected": connected,
             "paused": bool(room and room.whispering),
+            "asking": bool(room and room.asking and table.status == "PROPOSED"),
             "lines": room.lines if room else deal.lines,
             "payment": payment,
             "mail": deal.mail.get(viewer),

@@ -33,17 +33,38 @@ Reply with the spoken line only."""
 OPENERS: dict[Style, dict[str, list[str]]] = {
     "friendly": {
         "first": ["Hi there.", "Good to meet you."],
-        "counter": ["I hear you.", "That's fair to ask.", "Thanks, we're getting closer."],
+        "counter": [
+            "I hear you.",
+            "That's fair to ask.",
+            "Thanks for moving on that.",
+            "Okay, let's keep going.",
+            "I appreciate that.",
+            "Let's find the middle.",
+        ],
         "accept": ["That works for us.", "You've got yourself a deal."],
     },
     "tough": {
         "first": ["Let's keep this quick.", "Straight to it."],
-        "counter": ["That's not going to do it.", "You'll have to do better.", "Not quite."],
+        "counter": [
+            "That's not going to do it.",
+            "You'll have to do better.",
+            "Not quite.",
+            "Still no.",
+            "We're not there.",
+            "Come on, now.",
+        ],
         "accept": ["Fine. Done.", "All right, we'll take it."],
     },
     "charming": {
         "first": ["Well, hello.", "I had a feeling this would be fun."],
-        "counter": ["Ooh, you're good.", "You drive a lovely bargain.", "I like your style."],
+        "counter": [
+            "Ooh, you're good.",
+            "You drive a lovely bargain.",
+            "I like your style.",
+            "Now you're just showing off.",
+            "Oh, we're dancing now.",
+            "You make this look easy.",
+        ],
         "accept": ["How could I say no to that?", "You win, and so do we."],
     },
 }
@@ -60,8 +81,8 @@ def template(listing: Listing, move: Move, style: Style, history: list[Move], se
     mine = [m for m in history if m.role == move.role]
     kind = "accept" if move.action == "accept" else "counter" if mine else "first"
     openers = OPENERS[style][kind]
-    # Step through the openers so an agent does not repeat itself.
-    opener = openers[(seed + len(mine)) % len(openers)]
+    # Step through the openers so nobody repeats a line, even when both agents share a style.
+    opener = openers[(seed + len(history)) % len(openers)]
     remark = f" {move.remark.rstrip('.')}." if move.remark else ""
     if move.action == "walk":
         return f"Thanks for your time, but we're going to leave it there.{remark}"

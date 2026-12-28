@@ -197,6 +197,19 @@ async def test_a_no_ends_without_a_deal():
     assert "nobody was charged" in buyer.lines[-1]
 
 
+async def test_an_early_yes_does_not_count():
+    buyer = Phone("buyer", 0.02)
+    room = build(buyer, simulated=["seller"])
+
+    def eager(event):
+        if event["kind"] == "line" and room.table.status == "PROPOSED":
+            asyncio.get_running_loop().create_task(room.hear("buyer", "yes"))
+
+    room.on_change = eager
+    assert (await finish(room)).status == "CANCELLED"
+    assert any("Do you accept" in line for line in buyer.lines)
+
+
 async def test_silence_at_the_end_is_not_a_yes():
     assert (await finish(build(Phone("buyer"), simulated=["seller"]))).status == "CANCELLED"
 

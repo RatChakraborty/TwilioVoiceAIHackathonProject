@@ -62,6 +62,7 @@ class Room:
         self._decided = asyncio.Event()
         self._timers: dict[Role, asyncio.TimerHandle] = {}
         self._locks = {role: asyncio.Lock() for role in ROLES}
+        self.asking = False
         self.revision = 0
         self.lines: list[dict] = []
         self.done = asyncio.Event()
@@ -212,7 +213,8 @@ class Room:
         async with self._locks[role]:
             if self.table.status == "NEGOTIATING":
                 await self._whisper(role, text)
-            elif self.table.status == "PROPOSED":
+            elif self.table.status == "PROPOSED" and self.asking:
+                # A yes said before the question was asked does not count.
                 await self._answer(role, text)
 
     async def _whisper(self, role: Role, text: str) -> None:
@@ -291,6 +293,7 @@ class Room:
             "The agents got stuck, so here's a neutral suggestion. " if self.table.mediated else ""
         )
         question = f"{lead}The deal is {self._terms_text()}. Do you accept?"
+        self.asking = True
         self.emit("proposed")
         waiting = [r for r in self.table.waiting_on() if r in self.legs and self.legs[r].open]
         await asyncio.gather(*(self.legs[r].tell(question) for r in waiting))
