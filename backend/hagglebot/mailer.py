@@ -1,0 +1,125 @@
+"""The one final email: terms, receipt and what happens next."""
+
+import json
+import logging
+import re
+import time
+from html import escape
+from pathlib import Path
+
+import httpx
+
+from .config import Settings
+from .domain import Listing, Role, Terms, dollars
+from .payments import Hold
+
+log = logging.getLogger(__name__)
+ADDRESS = re.compile(r"[^@\s<>,;:\"']{1,64}@[^@\s<>,;:\"']+\.[^@\s<>,;:\"'.]{2,}")
+
+
+def compose(
+    role: Role,
+    listing: Listing,
+    terms: Terms,
+    names: dict[Role, str],
+    hold: Hold | None,
+    digest: str,
+    approvals: dict[Role, str],
+    payment_problem: bool = False,
+) -> tuple[str, str, str]:
+    """Return subject, plain text and HTML for one side. Private limits are never passed in."""
+    price = dollars(terms.price_minor)
+    paid = bool(hold and hold.status == "CAPTURED")
+    rows = [("Item", listing.title), ("Agreed price", price)]
+    rows += [
+        (issue.label, issue.option(terms.options[issue.id]).phrase)
+        for issue in listing.issues
+        if issue.id in terms.options
+    ]
+    rows.append(("Asking price", dollars(listing.asking_minor)))
+    if paid:
+        test = (
+            "simulated, no real money moved" if hold.provider == "simulated" else "Stripe test mode"
+        )
+        rows.append(("Payment", f"{price} charged ({test})"))
+        rows.append(("Receipt", hold.id))
+        if role == "buyer" and hold.amount_minor > hold.captured_minor:
+            released = dollars(hold.amount_minor - hold.captured_minor)
+            rows.append(("Released from your hold", released))
+    elif payment_problem:
+        rows.append(("Payment", "The charge did not go through. Please arrange payment directly."))
+    else:
+        rows.append(("Payment", "Not collected. Pay when you hand over the item."))
+    how = {
+        "voice": "spoken yes on the call",
+        "web": "confirmed on the website",
+        "standing": "approved in advance (hands-off mode)",
+        "simulated": "simulated person",
+    }
+    for side in ("buyer", "seller"):
+        who = names.get(side) or side.title()
+        rows.append((f"{side.title()} approval", f"{who}, {how[approvals[side]]}"))
+    rows.append(("Deal fingerprint", digest[:16]))
+
+    verb = "bought" if role == "buyer" else "sold"
+    subject = " ".join(f"You {verb} it: {listing.title} for {price}".split())
+    intro = (
+        f"Your agent closed the deal. You {verb} the {listing.title} for {price}."
+        if approvals[role] == "standing"
+        else f"It's a deal. You {verb} the {listing.title} for {price}."
+    )
+    text = "\n".join([intro, "", *(f"{k}: {v}" for k, v in rows), "", "Hagglebot"])
+    cells = "".join(
+        "<tr>"
+        f'<td style="padding:10px 16px 10px 0;color:#666;vertical-align:top">{escape(k)}</td>'
+        f'<td style="padding:10px 0;color:#191919"><strong>{escape(v)}</strong></td></tr>'
+        for k, v in rows
+    )
+    html = (
+        '<div style="font-family:system-ui,-apple-system,Segoe UI,sans-serif;max-width:560px;'
+        'margin:0 auto;padding:24px">'
+        f'<h1 style="font-size:22px;color:#191919;margin:0 0 16px">{escape(intro)}</h1>'
+        f'<table style="border-collapse:collapse;font-size:15px;width:100%">{cells}</table>'
+        '<p style="color:#666;font-size:13px;margin-top:24px">Two AI agents haggled this deal '
+        "inside limits that each person set. Neither side can see the other's limit.</p></div>"
+    )
+    return subject, text, html
+
+
+class Mailer:
+    def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
+        self.settings = settings
+        self.client = httpx.AsyncClient(timeout=10, transport=transport)
+
+    async def send(self, to: str, subject: str, text: str, html: str) -> str:
+        """Returns "sent", "saved" when no mail account is set up, or "failed"."""
+        if not ADDRESS.fullmatch(to):
+            return "failed"
+        if not self.settings.mail_ready:
+            folder = Path(self.settings.outbox_path)
+            folder.mkdir(parents=True, exist_ok=True)
+            name = f"{time.time_ns()}.json"
+            message = {"to": to, "subject": subject, "text": text, "html": html}
+            (folder / name).write_text(json.dumps(message, indent=2))
+            return "saved"
+        body = {
+            "personalizations": [{"to": [{"email": to}]}],
+            "from": {"email": self.settings.mail_from, "name": "Hagglebot"},
+            "subject": subject,
+            "content": [
+                {"type": "text/plain", "value": text},
+                {"type": "text/html", "value": html},
+            ],
+        }
+        try:
+            response = await self.client.post(
+                "https://api.sendgrid.com/v3/mail/send",
+                headers={"Authorization": f"Bearer {self.settings.sendgrid_api_key}"},
+                json=body,
+            )
+            response.raise_for_status()
+        except httpx.HTTPError as error:
+            status = getattr(getattr(error, "response", None), "status_code", "")
+            log.warning("email failed: %s %s", type(error).__name__, status)
+            return "failed"
+        return "sent"
