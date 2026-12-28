@@ -12,10 +12,12 @@ from typing import Literal
 from .advisor import Briefing
 from .config import Settings
 from .domain import Listing, Mandate, Role, dollars
+from .handoff import Handoff, HandoffError
 from .leg import Timing
 from .listen import Listener
 from .llm import Model
-from .mailer import ADDRESS, Mailer, compose
+from .mailer import ADDRESS, Mailer, compose, compose_closing
+from .market import KEEP_SECONDS, Market
 from .payments import Hold, PaymentError, Payments, SimulatedPayments, StripePayments
 from .replay import turning_points
 from .room import Room
@@ -41,6 +43,9 @@ class Person:
     code: str = field(default_factory=lambda: f"{secrets.randbelow(900_000) + 100_000}")
     simulated: bool = False
     calls: int = 0
+    # The seller's payout account at the payment provider.
+    account_id: str = ""
+    account_ready: bool = False
 
 
 @dataclass
@@ -53,6 +58,7 @@ class Deal:
     mail: dict[Role, str] = field(default_factory=dict)
     payment_problem: bool = False
     settled: bool = False
+    handoff: Handoff | None = None
     created_at: float = field(default_factory=time.time)
     room: Room | None = None
     briefings: dict[Role, Briefing] = field(default_factory=dict)
@@ -70,6 +76,7 @@ class Deal:
             "mail": self.mail,
             "payment_problem": self.payment_problem,
             "settled": self.settled,
+            "handoff": asdict(self.handoff) if self.handoff else None,
             "created_at": self.created_at,
             "lines": self.room.lines if self.room else self.lines,
         }
@@ -82,6 +89,7 @@ class Deal:
                 "table": Table.load(data["table"]),
                 "people": {r: Person(**p) for r, p in data["people"].items()},
                 "hold": Hold(**data["hold"]) if data["hold"] else None,
+                "handoff": Handoff(**data["handoff"]) if data.get("handoff") else None,
             }
         )
 
@@ -101,14 +109,16 @@ class Deals:
         self.model = model or Model(settings)
         self.listener, self.speaker = Listener(self.model), Speaker(self.model)
         self.payments = payments or (
-            StripePayments(settings.stripe_secret_key)
+            StripePayments(settings.stripe_secret_key, allow_live=settings.live_payments)
             if settings.stripe_secret_key
             else SimulatedPayments()
         )
+        self.simulated = SimulatedPayments()
         self.mailer = mailer or Mailer(settings)
         self.store = store or Store(settings.database_path)
         self.timing = timing or Timing()
         self.deals: dict[str, Deal] = {}
+        self.markets: dict[str, Market] = {}
         self.watchers: dict[str, set[Callable[[], None]]] = {}
         # Set by the phone layer. Called when a hands-off person should hear the result.
         self.call_with_result: Callable | None = None
@@ -154,6 +164,38 @@ class Deals:
         deal = self.create(listing, people, practice=True)
         deal.table.seat(seller)
         self.save(deal)
+        return deal
+
+    # Several sellers at once
+
+    def open_market(self, buyer: Mandate, name: str, email: str) -> Market:
+        recent = time.time() - KEEP_SECONDS
+        self.markets = {k: m for k, m in self.markets.items() if m.created_at > recent}
+        if len(self.markets) >= MAX_DEALS_PER_DAY:
+            raise TableError("too many haggles right now, please try again later")
+        market = Market(buyer, name, email).run()
+        self.markets[market.id] = market
+        return market
+
+    async def take_from_market(self, market_id: str, seller: str) -> Deal:
+        market = self.markets.get(market_id)
+        if market is None:
+            raise TableError("This haggle has expired. Please start again.")
+        table = market.take(seller)
+        people: dict[Role, Person] = {
+            "buyer": Person(name=market.name, email=market.email),
+            "seller": Person(name="Simulated seller", simulated=True),
+        }
+        deal = Deal(table.deal_id, table, people, practice=True)
+        try:
+            await self._cover(deal, market.buyer.limit_minor, "test_card", "")
+        except PaymentError:
+            market.taken = False
+            raise
+        self.deals[deal.id] = deal
+        market.finish(table)
+        table.approve("buyer", table.terms_digest, "web")
+        await self.settle(deal)
         return deal
 
     def by_token(self, token: str) -> tuple[Deal, Role] | None:
@@ -211,8 +253,9 @@ class Deals:
             )
         try:
             if payment == "test_card":
-                deal.hold = await self.payments.demo_hold(deal.id, limit_minor)
+                deal.hold = await self.provider(deal).demo_hold(deal.id, limit_minor)
             elif payment == "card":
+                deal.hold = None
                 title = deal.table.listing.title
                 deal.hold = await self.payments.hold(deal.id, limit_minor, title, url)
         except PaymentError:
@@ -225,10 +268,18 @@ class Deals:
             if deal.hold is None or deal.hold.status != "PENDING":
                 return
             before = deal.hold.status
-            deal.hold = await self.payments.refresh(deal.hold)
+            deal.hold = await self.provider(deal).refresh(deal.hold)
             if deal.hold.status != before:
                 self.changed(deal)
+            if deal.table.status == "ACCEPTED":
+                await self._finish_late_payment(deal)
         self.maybe_start(deal)
+
+    def provider(self, deal: Deal) -> Payments:
+        """Practice never touches real money, and a hold stays with whoever placed it."""
+        if deal.hold:
+            return self.simulated if deal.hold.provider == "simulated" else self.payments
+        return self.simulated if deal.practice and self.payments.live else self.payments
 
     def briefing(self, deal: Deal, role: Role) -> Briefing:
         if role not in deal.briefings:
@@ -274,6 +325,7 @@ class Deals:
         deal.settled = True
         table, note = deal.table, ""
         if table.status == "ACCEPTED":
+            deal.handoff = Handoff()
             note = await self._charge(deal)
             await self._send_mail(deal)
             if "sent" in deal.mail.values():
@@ -281,7 +333,7 @@ class Deals:
             self._notify_by_phone(deal)
         elif deal.hold and deal.hold.status in ("HELD", "PENDING"):
             try:
-                deal.hold = await self.payments.release(deal.hold)
+                deal.hold = await self.provider(deal).release(deal.hold)
             except PaymentError as error:
                 # Stripe drops an unused hold by itself after about a week.
                 log.warning("hold for %s was not released: %s", deal.id, error)
@@ -294,8 +346,8 @@ class Deals:
         table = deal.table
         price = table.terms.price_minor
         try:
-            deal.hold = await self.payments.capture(
-                deal.hold, price, f"capture-{deal.id}-{table.version}"
+            deal.hold = await self.provider(deal).capture(
+                deal.hold, price, f"capture-{deal.hold.id}-{table.version}"
             )
             table.mark_paid(
                 {
@@ -308,6 +360,9 @@ class Deals:
             log.warning("charge for %s failed: %s", deal.id, error)
             deal.payment_problem = True
             return "The charge didn't go through, so please arrange payment directly."
+        deal.payment_problem = False
+        if deal.hold.provider == "stripe":
+            return "The payment went through."
         return "The payment went through in test mode, so no real money moved."
 
     async def _send_mail(self, deal: Deal) -> None:
@@ -326,8 +381,123 @@ class Deals:
                 table.terms_digest,
                 approvals,
                 deal.payment_problem,
+                deal.handoff.code if deal.handoff else "",
             )
             deal.mail[role] = await self.mailer.send(person.email, *message)
+
+    # After the deal
+
+    async def pay_now(self, deal: Deal, payment: Payment, return_url: str) -> None:
+        """Pay for an agreed deal that was never charged, or whose charge failed."""
+        async with deal.lock:
+            if deal.table.status != "ACCEPTED" or not self._open(deal):
+                raise TableError("There is nothing to pay on this deal.")
+            if deal.hold and deal.hold.status == "PENDING" and deal.settled:
+                deal.hold = await self.provider(deal).refresh(deal.hold)
+            if not (deal.hold and deal.hold.status in ("HELD", "PENDING")):
+                deal.hold = None
+                price, title = deal.table.terms.price_minor, deal.table.listing.title
+                # A new attempt needs its own key, or the provider repeats the failed one.
+                attempt = f"{deal.id}-{secrets.token_hex(3)}"
+                payments = self.provider(deal)
+                deal.hold = (
+                    await payments.demo_hold(attempt, price)
+                    if payment == "test_card"
+                    else await payments.hold(attempt, price, title, return_url)
+                )
+            await self._finish_late_payment(deal)
+        self.changed(deal)
+
+    async def _finish_late_payment(self, deal: Deal) -> None:
+        if deal.hold and deal.hold.status == "HELD":
+            await self._charge(deal)
+            if deal.table.status == "PAID":
+                await self._send_mail(deal)
+            self.changed(deal)
+
+    @staticmethod
+    def _open(deal: Deal) -> bool:
+        return bool(deal.handoff and deal.handoff.state in ("WAITING", "PROBLEM"))
+
+    def _after_deal(self, deal: Deal) -> Handoff:
+        if deal.handoff is None:
+            raise HandoffError("There is no agreed deal yet.")
+        return deal.handoff
+
+    async def confirm_handoff(self, deal: Deal, role: Role, code: str = "") -> None:
+        async with deal.lock:
+            try:
+                self._after_deal(deal).confirm(role, code)
+            finally:
+                self.save(deal)
+            deal.table.audit.add("handed_over", role)
+            await self._pay_out(deal)
+            await self._send_closing_mail(deal)
+        self.changed(deal)
+
+    async def report_problem(self, deal: Deal, note: str) -> None:
+        async with deal.lock:
+            self._after_deal(deal).report(note)
+            deal.table.audit.add("problem_reported", "buyer")
+        self.changed(deal)
+
+    async def refund(self, deal: Deal) -> None:
+        async with deal.lock:
+            handoff = self._after_deal(deal)
+            handoff.check_refund()
+            if deal.table.status != "PAID":
+                raise HandoffError("Nothing was charged, so there is nothing to refund.")
+            deal.hold = await self.provider(deal).refund(deal.hold, f"refund-{deal.id}")
+            handoff.state = "REFUNDED"
+            deal.table.audit.add("refunded", "seller", amount_minor=deal.hold.captured_minor)
+            await self._send_closing_mail(deal)
+        self.changed(deal)
+
+    async def payout_account(self, deal: Deal, return_url: str) -> str | None:
+        """Set up or check the seller's payout account. Returns a page to visit, if needed."""
+        async with deal.lock:
+            seller = deal.people["seller"]
+            account = await self.provider(deal).seller_account(
+                seller.account_id, return_url, f"account-{deal.id}"
+            )
+            seller.account_id, seller.account_ready = account.id, account.ready
+            if account.ready and deal.handoff and deal.handoff.state == "COMPLETE":
+                await self._pay_out(deal)
+        self.changed(deal)
+        return account.url
+
+    async def _pay_out(self, deal: Deal) -> None:
+        """Pay the seller once. If it can't happen yet, the seller's page offers to try again."""
+        handoff, seller = deal.handoff, deal.people["seller"]
+        ready = seller.account_ready and not seller.simulated
+        if handoff.payout_id or not ready or deal.table.status != "PAID":
+            return
+        try:
+            payout = await self.provider(deal).pay_out(
+                deal.hold, seller.account_id, f"payout-{deal.id}"
+            )
+        except PaymentError as error:
+            log.warning("payout for %s did not go through: %s", deal.id, error)
+            return
+        handoff.payout_id, handoff.payout_minor = payout.id, payout.amount_minor
+        handoff.fee_minor = payout.fee_minor
+        deal.table.audit.add("paid_out", "host", "seller", amount_minor=payout.amount_minor)
+
+    async def _send_closing_mail(self, deal: Deal) -> None:
+        for role, person in deal.people.items():
+            if person.email:
+                message = compose_closing(
+                    role,
+                    deal.table.listing,
+                    deal.table.terms,
+                    deal.hold,
+                    deal.handoff.payout_minor,
+                    deal.handoff.fee_minor,
+                )
+                await self.mailer.send(person.email, *message)
+
+    def by_payment(self, payment_id: str) -> Deal | None:
+        return next((d for d in self.deals.values() if d.hold and d.hold.id == payment_id), None)
 
     def _notify_by_phone(self, deal: Deal) -> None:
         if self.call_with_result is None:
@@ -370,12 +540,18 @@ class Deals:
             "lines": room.lines if room else deal.lines,
             "payment": payment,
             "mail": deal.mail.get(viewer),
+            "handoff": deal.handoff.view(viewer) if deal.handoff else None,
             "replay": turning_points(table, viewer) if table.status in FINISHED else [],
             "reveal": self._reveal(deal) if viewer == "buyer" else None,
         }
         if viewer in deal.people:
             person = deal.people[viewer]
-            view["me"] = {"name": person.name, "email": person.email, "code": person.code}
+            view["me"] = {
+                "name": person.name,
+                "email": person.email,
+                "code": person.code,
+                "payout_ready": person.account_ready,
+            }
         return view
 
     @staticmethod

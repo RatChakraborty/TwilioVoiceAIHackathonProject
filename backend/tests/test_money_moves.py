@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 import json
 from urllib.parse import parse_qs
 
@@ -7,7 +9,13 @@ import pytest
 from hagglebot.config import Settings
 from hagglebot.domain import Terms
 from hagglebot.mailer import Mailer, compose
-from hagglebot.payments import Hold, PaymentError, SimulatedPayments, StripePayments
+from hagglebot.payments import (
+    Hold,
+    PaymentError,
+    SimulatedPayments,
+    StripePayments,
+    webhook_is_genuine,
+)
 from hagglebot.samples import couch
 
 
@@ -19,6 +27,8 @@ class FakeStripe:
         self.sessions = {}
         self.livemode = livemode
         self.captures = 0
+        self.accounts = {}
+        self.transfers = []
 
     def __call__(self, request):
         path = request.url.path.removeprefix("/v1")
@@ -29,7 +39,21 @@ class FakeStripe:
             return self.reply(session)
         if path == "/payment_intents":
             return self.reply(self.intent(int(form["amount"])))
+        if path == "/accounts":
+            self.accounts["acct_1"] = "inactive"
+            return httpx.Response(200, json={"id": "acct_1"})
+        if path == "/account_links":
+            return httpx.Response(200, json={"url": "https://connect.test/acct_1"})
+        if path == "/transfers":
+            self.transfers.append((form["destination"], int(form["amount"])))
+            return self.reply({"id": "tr_1"})
+        if path == "/refunds":
+            self.intents[form["payment_intent"]]["refunded"] = True
+            return self.reply({"id": "re_1", "status": "succeeded"})
         _, kind, key, *action = path.split("/")
+        if kind == "accounts":
+            state = self.accounts[key]
+            return httpx.Response(200, json={"id": key, "capabilities": {"transfers": state}})
         if kind == "checkout":
             session = self.sessions[action[0]]
             if action[1:] == ["expire"]:
@@ -44,6 +68,11 @@ class FakeStripe:
             intent.update(status="succeeded", amount_received=amount, amount_capturable=0)
         elif action == ["cancel"]:
             intent.update(status="canceled", amount_capturable=0)
+        elif intent["amount_received"] and "expand" in str(request.url):
+            fee = 30 + round(intent["amount_received"] * 0.029)
+            charge = {"id": "ch_1", "refunded": intent.get("refunded", False)}
+            charge["balance_transaction"] = {"fee": fee}
+            return self.reply({**intent, "latest_charge": charge})
         return self.reply(intent)
 
     def intent(self, amount):
@@ -160,3 +189,58 @@ async def test_mail_is_saved_without_an_account_and_sent_with_one(tmp_path):
     for _ in range(6):
         last = await online.send("Sam@example.com", "s", "t", "h")
     assert last == "failed" and len(seen) == 5
+
+
+NOW = 1_800_000_000
+
+
+def test_webhook_signature():
+    body = b'{"id": "evt"}'
+    mac = hmac.new(b"whsec", f"{NOW}.".encode() + body, hashlib.sha256).hexdigest()
+    good = f"t={NOW},v1={mac}"
+    assert webhook_is_genuine(body, good, "whsec", NOW)
+    assert not webhook_is_genuine(body + b" ", good, "whsec", NOW)
+    assert not webhook_is_genuine(body, good, "whsec", NOW + 400)
+    assert not webhook_is_genuine(body, good, "", NOW)
+    assert not webhook_is_genuine(body, "nonsense", "whsec", NOW)
+
+
+def test_live_money_needs_two_switches():
+    live = {"stripe_secret_key": "sk_live_x", "stripe_webhook_secret": "whsec"}
+    with pytest.raises(ValueError):
+        Settings(**live)
+    with pytest.raises(ValueError):
+        Settings(stripe_secret_key="sk_live_x", live_payments=True)
+    assert Settings(**live, live_payments=True).live_payments
+
+
+async def test_live_mode_refuses_test_cards_and_test_answers():
+    fake = FakeStripe(livemode=False)
+    payments = StripePayments("sk_live_x", httpx.MockTransport(fake), allow_live=True)
+    with pytest.raises(PaymentError):
+        await payments.demo_hold("d", 100)
+    with pytest.raises(PaymentError):
+        await payments.hold("d", 100, "Couch", "https://site.test")
+
+
+async def test_seller_is_paid_the_charge_less_the_real_fee():
+    fake = FakeStripe()
+    payments = stripe(fake)
+    account = await payments.seller_account("", "https://site.test", "a")
+    assert not account.ready and account.url
+    fake.accounts[account.id] = "active"
+    assert (await payments.seller_account(account.id, "https://site.test", "a")).ready
+    hold = await payments.capture(await payments.demo_hold("d", 23_000), 21_500, "k")
+    payout = await payments.pay_out(hold, account.id, "p")
+    assert (payout.amount_minor, payout.fee_minor) == (21_500 - 654, 654)
+    assert fake.transfers == [(account.id, 21_500 - 654)]
+
+
+async def test_a_refunded_charge_is_not_paid_out():
+    fake = FakeStripe()
+    payments = stripe(fake)
+    hold = await payments.capture(await payments.demo_hold("d", 23_000), 21_500, "k")
+    assert (await payments.refund(hold, "r")).status == "REFUNDED"
+    with pytest.raises(PaymentError):
+        await payments.pay_out(hold, "acct_1", "p")
+    assert fake.transfers == []

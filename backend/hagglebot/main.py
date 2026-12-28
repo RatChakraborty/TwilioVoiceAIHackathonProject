@@ -1,6 +1,7 @@
 """Web app: private pages for each person, a public live view, and Twilio's endpoints."""
 
 import asyncio
+import json
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -16,7 +17,8 @@ from .config import Settings
 from .custom import TermError, TermInput, build_issues, check_public
 from .deals import Deal, Deals, Payment, Person, valid_email
 from .domain import MAX_MINOR, Listing, Mandate, Role, Style
-from .payments import PaymentError
+from .handoff import HandoffError
+from .payments import PaymentError, webhook_is_genuine
 from .phone import CallError, Phone, router
 from .samples import SAMPLES
 from .table import TableError
@@ -58,9 +60,33 @@ class MandateInput(Input):
     payment: Payment = "none"
 
 
+class MarketInput(Input):
+    limit_minor: int = Field(ge=100, le=MAX_MINOR)
+    values: dict[str, dict[str, Annotated[int, Field(ge=0, le=MAX_MINOR)]]]
+    style: Style = "friendly"
+    name: str = Field(default="", max_length=60)
+    email: str = Field(default="", max_length=200)
+
+
+class TakeInput(Input):
+    seller: str = Field(max_length=40)
+
+
 class ContactInput(Input):
     name: str | None = Field(default=None, max_length=60)
     email: str | None = Field(default=None, max_length=200)
+
+
+class PayInput(Input):
+    payment: Literal["card", "test_card"]
+
+
+class CodeInput(Input):
+    code: str = Field(default="", max_length=10)
+
+
+class ProblemInput(Input):
+    note: str = Field(min_length=3, max_length=300)
 
 
 class CallInput(Input):
@@ -90,6 +116,7 @@ def create_app(settings: Settings | None = None, deals: Deals | None = None) -> 
     @app.exception_handler(TermError)
     @app.exception_handler(TableError)
     @app.exception_handler(PaymentError)
+    @app.exception_handler(HandoffError)
     @app.exception_handler(CallError)
     async def refused(request: Request, error: Exception):
         return JSONResponse({"detail": str(error)}, status_code=409)
@@ -111,6 +138,9 @@ def create_app(settings: Settings | None = None, deals: Deals | None = None) -> 
         if not found:
             raise HTTPException(401, "this link is not valid")
         return found
+
+    def page_of(deal: Deal, role: Role) -> str:
+        return f"{settings.public_url}/#/me/{deal.people[role].token}"
 
     Me = Annotated[tuple[Deal, Role], Depends(me)]
 
@@ -135,6 +165,18 @@ def create_app(settings: Settings | None = None, deals: Deals | None = None) -> 
     @app.post("/api/practice", status_code=201)
     async def practice(data: PracticeInput):
         deal = deals.create_practice(data.sample, data.name.strip(), checked_email(data.email))
+        return {"deal_id": deal.id, "token": deal.people["buyer"].token}
+
+    @app.post("/api/market", status_code=201)
+    async def market(data: MarketInput):
+        """One agent haggles with three simulated sellers at once."""
+        chosen = data.model_dump(exclude={"name", "email"})
+        email = checked_email(data.email)
+        return deals.open_market(Mandate(role="buyer", **chosen), data.name.strip(), email).view()
+
+    @app.post("/api/market/{market_id}/take", status_code=201)
+    async def take(market_id: str, data: TakeInput):
+        deal = await deals.take_from_market(market_id, data.seller)
         return {"deal_id": deal.id, "token": deal.people["buyer"].token}
 
     @app.post("/api/deals", status_code=201)
@@ -180,7 +222,7 @@ def create_app(settings: Settings | None = None, deals: Deals | None = None) -> 
     @app.post("/api/me/mandate")
     async def mandate(data: MandateInput, who: Me):
         deal, role = who
-        back = f"{settings.public_url}/#/me/{deal.people[role].token}"
+        back = page_of(deal, role)
         chosen = Mandate(role=role, **data.model_dump(exclude={"payment"}))
         await deals.seat(deal, chosen, data.payment, back)
         return deals.view(deal, role)
@@ -189,6 +231,57 @@ def create_app(settings: Settings | None = None, deals: Deals | None = None) -> 
     async def refresh(who: Me):
         await deals.refresh_hold(who[0])
         return deals.view(*who)
+
+    def only(role: Role, who: tuple[Deal, Role]) -> Deal:
+        if who[1] != role:
+            raise HTTPException(403, f"only the {role} can do this")
+        return who[0]
+
+    @app.post("/api/me/pay")
+    async def pay(data: PayInput, who: Me):
+        deal = only("buyer", who)
+        await deals.pay_now(deal, data.payment, page_of(deal, "buyer"))
+        return deals.view(*who)
+
+    @app.post("/api/me/received")
+    async def received(who: Me):
+        """The buyer has the item."""
+        await deals.confirm_handoff(only("buyer", who), "buyer")
+        return deals.view(*who)
+
+    @app.post("/api/me/handoff-code")
+    async def handoff_code(data: CodeInput, who: Me):
+        """The seller proves the handoff with the code the buyer gave them."""
+        await deals.confirm_handoff(only("seller", who), "seller", data.code)
+        return deals.view(*who)
+
+    @app.post("/api/me/problem")
+    async def problem(data: ProblemInput, who: Me):
+        await deals.report_problem(only("buyer", who), data.note.strip())
+        return deals.view(*who)
+
+    @app.post("/api/me/refund")
+    async def refund(who: Me):
+        await deals.refund(only("seller", who))
+        return deals.view(*who)
+
+    @app.post("/api/me/payout-account")
+    async def payout_account(who: Me):
+        deal = only("seller", who)
+        return {"url": await deals.payout_account(deal, page_of(deal, "seller"))}
+
+    @app.post("/stripe/webhook")
+    async def stripe_webhook(request: Request):
+        """A nudge to look again. The state always comes from asking Stripe, not from this body."""
+        payload = await request.body()
+        signature = request.headers.get("stripe-signature", "")
+        if not webhook_is_genuine(payload, signature, settings.stripe_webhook_secret):
+            raise HTTPException(400, "not a Stripe message")
+        event = json.loads(payload)
+        payment_id = str(event.get("data", {}).get("object", {}).get("id", ""))
+        if deal := deals.by_payment(payment_id):
+            await deals.refresh_hold(deal)
+        return {"received": True}
 
     @app.post("/api/me/call")
     async def call_me(data: CallInput, who: Me):

@@ -40,16 +40,23 @@ class Settings:
     max_call_seconds: int = field(default_factory=lambda: int(_env("MAX_CALL_SECONDS", "480")))
 
     stripe_secret_key: str = field(default_factory=lambda: _env("STRIPE_SECRET_KEY"))
+    # Real money. Both this switch and a live key are needed, so neither can happen by accident.
+    live_payments: bool = field(default_factory=lambda: _flag("ENABLE_LIVE_PAYMENTS"))
+    stripe_webhook_secret: str = field(default_factory=lambda: _env("STRIPE_WEBHOOK_SECRET"))
     sendgrid_api_key: str = field(default_factory=lambda: _env("SENDGRID_API_KEY"))
     mail_from: str = field(default_factory=lambda: _env("MAIL_FROM"))
     # The browser phone and demo endpoints. Turn off if the site is used beyond the demo.
     browser_phone: bool = field(default_factory=lambda: _flag("ENABLE_BROWSER_PHONE", True))
 
     def __post_init__(self):
-        if self.stripe_secret_key and not self.stripe_secret_key.startswith(
-            ("sk_test_", "rk_test_")
-        ):
-            raise ValueError("Hagglebot only runs with Stripe test keys")
+        key = self.stripe_secret_key
+        if key.startswith(("sk_live_", "rk_live_")):
+            if not self.live_payments:
+                raise ValueError("this is a live Stripe key, and ENABLE_LIVE_PAYMENTS is off")
+            if not self.stripe_webhook_secret:
+                raise ValueError("live payments need STRIPE_WEBHOOK_SECRET")
+        elif key and not key.startswith(("sk_test_", "rk_test_")):
+            raise ValueError("STRIPE_SECRET_KEY is not a Stripe secret key")
 
     @property
     def llm_ready(self) -> bool:

@@ -17,6 +17,11 @@ log = logging.getLogger(__name__)
 # Anyone can type any address, so nobody can use this site to flood an inbox.
 PER_ADDRESS_PER_DAY = 5
 PER_DAY = 90
+MODES = {
+    "simulated": " (simulated, no real money moved)",
+    "stripe_test": " (Stripe test mode)",
+    "stripe": "",
+}
 ADDRESS = re.compile(r"[^@\s<>,;:\"']{1,64}@[^@\s<>,;:\"']+\.[^@\s<>,;:\"'.]{2,}")
 
 
@@ -29,6 +34,7 @@ def compose(
     digest: str,
     approvals: dict[Role, str],
     payment_problem: bool = False,
+    handoff_code: str = "",
 ) -> tuple[str, str, str]:
     """Return subject, plain text and HTML for one side. Private limits are never passed in."""
     price = dollars(terms.price_minor)
@@ -41,10 +47,7 @@ def compose(
     ]
     rows.append(("Asking price", dollars(listing.asking_minor)))
     if paid:
-        test = (
-            "simulated, no real money moved" if hold.provider == "simulated" else "Stripe test mode"
-        )
-        rows.append(("Payment", f"{price} charged ({test})"))
+        rows.append(("Payment", f"{price} charged{MODES[hold.provider]}"))
         rows.append(("Receipt", hold.id))
         if role == "buyer" and hold.amount_minor > hold.captured_minor:
             released = dollars(hold.amount_minor - hold.captured_minor)
@@ -53,6 +56,12 @@ def compose(
         rows.append(("Payment", "The charge did not go through. Please arrange payment directly."))
     else:
         rows.append(("Payment", "Not collected. Pay when you hand over the item."))
+    if paid and role == "buyer" and handoff_code:
+        rows.append(
+            ("Handoff code", f"{handoff_code}. Give it to the seller once you have the item.")
+        )
+    elif paid:
+        rows.append(("Your payout", "Sent after the buyer gives you their handoff code."))
     how = {
         "voice": "spoken yes on the call",
         "web": "confirmed on the website",
@@ -71,6 +80,32 @@ def compose(
         if approvals[role] == "standing"
         else f"It's a deal. You {verb} the {listing.title} for {price}."
     )
+    return subject, *_layout(intro, rows)
+
+
+def compose_closing(
+    role: Role, listing: Listing, terms: Terms, hold: Hold | None, payout_minor: int, fee_minor: int
+) -> tuple[str, str, str]:
+    """The last word on a deal: handed over and paid out, or refunded."""
+    price = dollars(terms.price_minor)
+    refunded = bool(hold and hold.status == "REFUNDED")
+    rows = [("Item", listing.title), ("Agreed price", price)]
+    if refunded:
+        intro = f"The deal for the {listing.title} was called off and refunded."
+        rows.append(("Refund", f"{price} back to the buyer's card{MODES[hold.provider]}"))
+    else:
+        intro = f"All done. The {listing.title} was handed over."
+        if role == "seller" and payout_minor:
+            if fee_minor:
+                rows.append(("Card processing fee", dollars(fee_minor)))
+            rows.append(("Paid out to you", f"{dollars(payout_minor)}{MODES[hold.provider]}"))
+    if hold:
+        rows.append(("Receipt", hold.id))
+    word = "Refunded" if refunded else "Complete"
+    return " ".join(f"{word}: {listing.title} for {price}".split()), *_layout(intro, rows)
+
+
+def _layout(intro: str, rows: list[tuple[str, str]]) -> tuple[str, str]:
     text = "\n".join([intro, "", *(f"{k}: {v}" for k, v in rows), "", "Hagglebot"])
     cells = "".join(
         "<tr>"
@@ -86,7 +121,7 @@ def compose(
         '<p style="color:#666;font-size:13px;margin-top:24px">Two AI agents haggled this deal '
         "inside limits that each person set. Neither side can see the other's limit.</p></div>"
     )
-    return subject, text, html
+    return text, html
 
 
 class Mailer:
