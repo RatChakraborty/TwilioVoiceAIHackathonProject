@@ -1,0 +1,242 @@
+import asyncio
+
+import pytest
+
+from hagglebot.config import Settings
+from hagglebot.leg import Leg, Timing
+from hagglebot.listen import Listener
+from hagglebot.llm import Model
+from hagglebot.room import Room
+from hagglebot.samples import couch
+from hagglebot.speech import Speaker
+from hagglebot.table import Table
+
+FAST = Timing(
+    chars_per_second=20_000,
+    lead_seconds=0.002,
+    grace_seconds=0.5,
+    gap_seconds=0.001,
+    noise_seconds=0.1,
+    answer_seconds=0.1,
+    approval_seconds=0.5,
+    rejoin_seconds=0.15,
+)
+
+
+class Phone:
+    """A person on a call. Plays each line for `seconds`, then reports that it ended."""
+
+    def __init__(self, role, seconds=0.004, reports=True):
+        self.role, self.seconds, self.reports = role, seconds, reports
+        self.heard = []
+        self.log = []
+        self.leg = Leg(role, self.receive, FAST)
+        self.leg.reports_playback = reports
+        self.room = None
+        self.script = []
+
+    async def receive(self, message):
+        if message["type"] != "text":
+            self.log.append((message["type"], None))
+            return
+        self.heard.append(message)
+        self.log.append(("start", message["token"]))
+        asyncio.create_task(self.play(message["token"]))
+
+    async def play(self, text):
+        if self.reports:
+            self.leg.on_info({"type": "info", "name": "agentSpeaking", "value": "on"})
+        await asyncio.sleep(self.seconds)
+        self.log.append(("end", text))
+        if self.reports:
+            self.leg.on_info({"type": "info", "name": "agentSpeaking", "value": "off"})
+        for trigger, action in list(self.script):
+            if trigger in text:
+                self.script.remove((trigger, action))
+                await action()
+
+    def when(self, trigger, *words):
+        async def speak():
+            for word in words:
+                await self.speak(word)
+
+        self.script.append((trigger, speak))
+
+    async def speak(self, text):
+        self.leg.on_interrupt()
+        self.room.heard_noise(self.role)
+        await self.room.hear(self.role, text)
+
+    @property
+    def lines(self):
+        return [m["token"] for m in self.heard]
+
+
+def model():
+    return Model(Settings(llm_base_url="", llm_api_key="", llm_model=""))
+
+
+def build(*phones, buyer_limit=23_000, hands_off=(), simulated=(), **options):
+    listing, seller = couch()
+    seller = seller.model_copy(update={"auto_close": "seller" in hands_off})
+    values = {"pickup": {"saturday": 500, "tonight": 0}, "handoff": {"collect": 0, "deliver": 0}}
+    buyer = seller.model_copy(
+        update={
+            "role": "buyer",
+            "limit_minor": buyer_limit,
+            "values": values,
+            "auto_close": "buyer" in hands_off,
+        }
+    )
+    table = Table("deal-1", listing, seed=11)
+    table.seat(buyer)
+    table.seat(seller)
+    room = Room(
+        table, Listener(model()), Speaker(model()), simulated=set(simulated), timing=FAST, **options
+    )
+    for phone in phones:
+        phone.room = room
+        room.join(phone.leg)
+    return room
+
+
+async def finish(room):
+    await asyncio.wait_for(room.start(), 8)
+    return room.table
+
+
+async def test_both_lines_hear_the_same_haggle_in_step():
+    slow, fast = Phone("buyer", 0.03), Phone("seller", 0.002)
+    slow.when("Do you accept", "yes")
+    fast.when("Do you accept", "yes please")
+    room = build(slow, fast)
+    table = await finish(room)
+    assert table.status == "ACCEPTED"
+    said = [line["text"] for line in room.lines]
+    for phone in (slow, fast):
+        assert [t for t in phone.lines if t in said] == said
+        assert phone.log[-1][0] == "end" and phone.leg.open is False
+    # The slow line always finished before the next one started.
+    spoken = [entry for entry in slow.log if entry[1] in said]
+    assert [kind for kind, _ in spoken] == ["start", "end"] * len(said)
+
+
+async def test_each_agent_has_its_own_voice():
+    phone = Phone("buyer")
+    phone.when("Do you accept", "yes")
+    room = build(phone, simulated=["seller"])
+    await finish(room)
+    voices = {m["token"]: m["lang"] for m in phone.heard}
+    assert {voices[line["text"]] for line in room.lines if line["role"] == "buyer"} == {"en-US"}
+    assert {voices[line["text"]] for line in room.lines if line["role"] == "seller"} == {"en-GB"}
+
+
+async def test_whispers_stay_private_and_change_the_haggle():
+    buyer, seller = Phone("buyer", 0.03), Phone("seller", 0.002)
+    buyer.when("My client is asking", "offer two hundred")
+    buyer.when("Do you accept", "yes")
+    seller.when("Do you accept", "yes")
+    events = []
+    room = build(buyer, seller, on_change=events.append)
+    table = await finish(room)
+    assert table.history[1].terms.price_minor == 20_000
+    assert any("I'll say $200" in line for line in buyer.lines)
+    assert not any("I'll say $200" in line for line in seller.lines)
+    assert any("checking with my client" in line for line in seller.lines)
+    assert not any("checking with my client" in line for line in buyer.lines)
+    assert "two hundred" not in str(events)
+
+
+async def test_no_agent_speaks_during_a_whisper():
+    buyer, seller = Phone("buyer"), Phone("seller")
+    room = build(buyer, seller)
+    during = []
+
+    async def raise_limit():
+        buyer.leg.on_interrupt()
+        room.heard_noise("buyer")
+        await room.hear("buyer", "go up to two forty")
+        before = len(room.lines)
+        await asyncio.sleep(0.05)
+        during.append(len(room.lines) - before)
+        await room.hear("buyer", "yes")
+
+    buyer.script.append(("My client is asking", raise_limit))
+    buyer.when("Do you accept", "yes")
+    seller.when("Do you accept", "yes")
+    table = await finish(room)
+    assert during == [0]
+    assert table.mandates["buyer"].limit_minor == 24_000
+
+
+async def test_noise_without_words_resumes_by_itself():
+    buyer = Phone("buyer")
+    room = build(buyer, simulated=["seller"])
+
+    async def cough():
+        buyer.leg.on_interrupt()
+        room.heard_noise("buyer")
+
+    buyer.script.append(("My client is asking", cough))
+    buyer.when("Do you accept", "yes")
+    assert (await finish(room)).status == "ACCEPTED"
+
+
+async def test_a_no_ends_without_a_deal():
+    buyer, seller = Phone("buyer"), Phone("seller")
+    buyer.when("Do you accept", "yes")
+    seller.when("Do you accept", "no thanks")
+    settled = []
+
+    async def settle():
+        settled.append(True)
+        return ""
+
+    table = await finish(build(buyer, seller, settle=settle))
+    assert table.status == "NO_DEAL" and settled == [True]
+    assert "nobody was charged" in buyer.lines[-1]
+
+
+async def test_silence_at_the_end_is_not_a_yes():
+    assert (await finish(build(Phone("buyer"), simulated=["seller"]))).status == "CANCELLED"
+
+
+async def test_hands_off_on_both_sides_needs_no_phone():
+    table = await finish(build(hands_off=["buyer", "seller"]))
+    assert table.status == "ACCEPTED"
+    assert {a.method for a in table.approvals.values()} == {"standing"}
+
+
+async def test_dropped_caller_can_return():
+    buyer, seller = Phone("buyer"), Phone("seller")
+    seller.when("Do you accept", "yes")
+    room = build(buyer, seller)
+    again = Phone("buyer")
+    again.room = room
+    again.when("Do you accept", "yes")
+
+    async def drop():
+        room.leave(buyer.leg)
+        asyncio.get_running_loop().call_later(0.05, room.join, again.leg)
+
+    buyer.script.append(("My client is asking", drop))
+    assert (await finish(room)).status == "ACCEPTED"
+    assert any("lost the other line" in line for line in seller.lines)
+
+
+async def test_dropped_caller_who_stays_away_cancels():
+    buyer, seller = Phone("buyer"), Phone("seller")
+    room = build(buyer, seller)
+
+    async def drop():
+        room.leave(buyer.leg)
+
+    buyer.script.append(("My client is asking", drop))
+    assert (await finish(room)).status == "CANCELLED"
+
+
+@pytest.mark.parametrize("reports", [True, False])
+async def test_works_with_or_without_playback_reports(reports):
+    buyer = Phone("buyer", reports=reports)
+    buyer.when("Do you accept", "yes")
+    assert (await finish(build(buyer, simulated=["seller"]))).status == "ACCEPTED"
