@@ -38,12 +38,16 @@ class Option(Strict):
     label: str = Field(min_length=1, max_length=60)
     # Reads naturally after a price, such as "with pickup tonight".
     phrase: str = Field(min_length=1, max_length=80)
+    # Extra words a person might use for this option on the phone.
+    keywords: list[str] = Field(default_factory=list, max_length=8)
 
 
 class Issue(Strict):
     id: str = Field(pattern=r"^[a-z0-9_]{1,40}$")
     label: str = Field(min_length=1, max_length=60)
     options: list[Option] = Field(min_length=1, max_length=6)
+    # How an agent asks its own person about this issue.
+    ask: dict[Role, str] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def unique_options(self):

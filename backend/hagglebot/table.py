@@ -172,6 +172,12 @@ class Table:
         if self.status != "NEGOTIATING":
             raise TableError("limits can only change while the haggle is running")
         self._check_mandate(mandate)
+        standing = self.history[-1] if self.history else None
+        if standing and standing.role == mandate.role and standing.action == "offer":
+            # The other side may be about to accept this offer, so it has to stay valid.
+            for terms in (standing.terms, standing.alternative):
+                if terms and (not mandate.allows(terms.options) or mandate.surplus(terms) < 0):
+                    raise TableError("that would go back on the offer already on the table")
         self._install(mandate)
         self.audit.add("mandate_changed", mandate.role, mandate.role, limit=mandate.limit_minor)
 
@@ -254,6 +260,12 @@ class Table:
             "offers": [m.model_dump(exclude_none=True) for m in self.history],
             "approvals": {r: a.model_dump() for r, a in self.approvals.items()},
         }
+
+    def offer_from(self, role: Role) -> Move | None:
+        """That side's most recent offer."""
+        return next(
+            (m for m in reversed(self.history) if m.role == role and m.action == "offer"), None
+        )
 
     def waiting_on(self) -> list[Role]:
         return [r for r in ("buyer", "seller") if r not in self.approvals]

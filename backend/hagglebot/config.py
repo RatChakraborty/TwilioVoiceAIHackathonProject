@@ -1,0 +1,67 @@
+"""Settings from the environment. Every integration is optional and off by default."""
+
+import os
+from dataclasses import dataclass, field
+
+
+def _env(name: str, default: str = "") -> str:
+    return os.environ.get(name, default).strip()
+
+
+def _flag(name: str, default: bool = False) -> bool:
+    return _env(name, str(default)).lower() in ("1", "true", "yes", "on")
+
+
+@dataclass(frozen=True)
+class Settings:
+    public_url: str = field(default_factory=lambda: _env("PUBLIC_URL", "http://localhost:8000"))
+    database_path: str = field(default_factory=lambda: _env("DATABASE_PATH", "data/hagglebot.db"))
+    outbox_path: str = field(default_factory=lambda: _env("OUTBOX_PATH", "data/outbox"))
+
+    # Any provider with an OpenAI-compatible chat completions endpoint.
+    llm_base_url: str = field(default_factory=lambda: _env("LLM_BASE_URL"))
+    llm_api_key: str = field(default_factory=lambda: _env("LLM_API_KEY"))
+    llm_model: str = field(default_factory=lambda: _env("LLM_MODEL"))
+    # Extra JSON merged into each request, such as {"reasoning_effort": "low"}.
+    llm_extra: str = field(default_factory=lambda: _env("LLM_EXTRA_JSON"))
+    llm_timeout: float = field(default_factory=lambda: float(_env("LLM_TIMEOUT_SECONDS", "4")))
+
+    twilio_account_sid: str = field(default_factory=lambda: _env("TWILIO_ACCOUNT_SID"))
+    twilio_auth_token: str = field(default_factory=lambda: _env("TWILIO_AUTH_TOKEN"))
+    twilio_number: str = field(default_factory=lambda: _env("TWILIO_PHONE_NUMBER"))
+    twilio_tts_provider: str = field(default_factory=lambda: _env("TWILIO_TTS_PROVIDER"))
+    voice_host: str = field(default_factory=lambda: _env("VOICE_HOST"))
+    voice_buyer: str = field(default_factory=lambda: _env("VOICE_BUYER_AGENT"))
+    voice_seller: str = field(default_factory=lambda: _env("VOICE_SELLER_AGENT"))
+    # Outbound calls cost money, so they stay off until someone turns them on.
+    outbound_calls: bool = field(default_factory=lambda: _flag("ENABLE_OUTBOUND_CALLS"))
+    outbound_daily_cap: int = field(default_factory=lambda: int(_env("OUTBOUND_DAILY_CAP", "40")))
+    max_call_seconds: int = field(default_factory=lambda: int(_env("MAX_CALL_SECONDS", "480")))
+
+    stripe_secret_key: str = field(default_factory=lambda: _env("STRIPE_SECRET_KEY"))
+    sendgrid_api_key: str = field(default_factory=lambda: _env("SENDGRID_API_KEY"))
+    mail_from: str = field(default_factory=lambda: _env("MAIL_FROM"))
+    # The browser phone and demo endpoints. Turn off if the site is used beyond the demo.
+    browser_phone: bool = field(default_factory=lambda: _flag("ENABLE_BROWSER_PHONE", True))
+
+    def __post_init__(self):
+        if self.stripe_secret_key and not self.stripe_secret_key.startswith(
+            ("sk_test_", "rk_test_")
+        ):
+            raise ValueError("Hagglebot only runs with Stripe test keys")
+
+    @property
+    def llm_ready(self) -> bool:
+        return bool(self.llm_base_url and self.llm_api_key and self.llm_model)
+
+    @property
+    def twilio_ready(self) -> bool:
+        return bool(self.twilio_account_sid and self.twilio_auth_token and self.twilio_number)
+
+    @property
+    def mail_ready(self) -> bool:
+        return bool(self.sendgrid_api_key and self.mail_from)
+
+    @property
+    def secure(self) -> bool:
+        return self.public_url.startswith("https://")
