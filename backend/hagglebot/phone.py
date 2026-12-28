@@ -18,6 +18,8 @@ from .leg import VOICE_LANG
 log = logging.getLogger(__name__)
 # US and Canadian numbers only, which rules out most toll fraud.
 NUMBER = re.compile(r"\+1[2-9]\d{2}[2-9]\d{6}")
+# Chosen to be easy to tell apart on a phone line.
+DEFAULT_VOICES = ("Amazon", {"buyer": "Joanna-Neural", "seller": "Brian-Neural"})
 CALLS_PER_PERSON = 3
 TICKET_SECONDS = 600
 
@@ -48,23 +50,24 @@ class Phone:
     def answer(self, ticket: str = "") -> str:
         """TwiML that connects a call to the haggle. Each agent's voice is one English locale."""
         s = self.settings
+        provider = s.twilio_tts_provider
+        voices = {"buyer": s.voice_buyer, "seller": s.voice_seller}
+        if not provider and not any(voices.values()):
+            provider, voices = DEFAULT_VOICES
         response = VoiceResponse()
         connect = Connect()
         relay = connect.conversation_relay(
             url=s.public_url.replace("http", "ws", 1) + "/relay",
             language="en-US",
-            interruptible="speech",
+            interruptible="any",
             dtmf_detection=True,
-            report_input_during_agent_speech="speech",
+            report_input_during_agent_speech="any",
             events="speaker-events",
             ignoreBackchannel=True,
-            tts_provider=s.twilio_tts_provider or None,
+            tts_provider=provider or None,
         )
-        voices = {"buyer": s.voice_buyer, "seller": s.voice_seller}
         for role, code in VOICE_LANG.items():
-            relay.language(
-                code=code, voice=voices[role] or None, tts_provider=s.twilio_tts_provider or None
-            )
+            relay.language(code=code, voice=voices[role] or None, tts_provider=provider or None)
         if ticket:
             relay.parameter(name="ticket", value=ticket)
         response.append(connect)

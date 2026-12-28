@@ -33,7 +33,7 @@ them in this order, because each builds on the last.
 
 1. **One caller.** Call the number and say "practice". You should hear the brief, then a haggle.
 2. **Two voices.** The buyer's agent should sound American and the seller's British. If both sound
-   alike, set `VOICE_BUYER_AGENT` and `VOICE_SELLER_AGENT` to two voices that differ clearly.
+   alike, set `TWILIO_TTS_PROVIDER`, `VOICE_BUYER_AGENT` and `VOICE_SELLER_AGENT` to a different pair.
 3. **Playback reports.** Search the log for `no playback report`. If it appears after most lines,
    Twilio's report has a different shape from the one we expect. `Leg.on_info` in `leg.py` reads it.
 4. **Two callers in step.** Make a deal on the site and call from two phones side by side. Each line

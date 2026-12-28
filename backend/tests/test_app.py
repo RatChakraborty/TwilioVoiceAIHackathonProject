@@ -181,7 +181,9 @@ def test_twilio_webhook_needs_a_signature(client):
     response = client.post("/voice/incoming", data=form, headers=signed)
     assert response.status_code == 200
     assert 'url="wss://haggle.test/relay"' in response.text
-    assert 'code="en-GB"' in response.text
+    assert 'voice="Joanna-Neural"' in response.text and 'voice="Brian-Neural"' in response.text
+    # Without this, digits pressed during the greeting are dropped.
+    assert 'reportInputDuringAgentSpeech="any"' in response.text
 
 
 def test_inbound_call_finds_a_deal_by_keypad_code(client):
