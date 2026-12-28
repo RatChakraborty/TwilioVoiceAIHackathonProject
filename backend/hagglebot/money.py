@@ -39,7 +39,9 @@ TENS = {
         ["twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
     )
 }
-SCALES = {"hundred": 100, "thousand": 1000, "grand": 1000}
+SCALES = {"hundred": 100, "hundo": 100, "thousand": 1000, "grand": 1000}
+# "Two and a quarter" is 225.
+PARTS = {"quarter": 25, "half": 50}
 WORDS = {*UNITS, *TENS, *SCALES}
 
 DIGITS = re.compile(
@@ -47,6 +49,7 @@ DIGITS = re.compile(
     r"\s*(?P<scale>k\b|grand\b|thousand\b|hundred\b)?\s*(?P<unit>dollars?|bucks|usd)?",
     re.IGNORECASE,
 )
+SMALL = {w for w, n in UNITS.items() if 0 < n < 10}
 NOT_MONEY = re.compile(
     r"^\s*(?:am\b|pm\b|a\.m|p\.m|o'?clock|:|%|percent|st\b|nd\b|rd\b|th\b|days?\b|weeks?\b|"
     r"months?\b|years?\b|hours?\b|minutes?\b|miles?\b|inch|feet|foot|times\b)",
@@ -55,17 +58,24 @@ NOT_MONEY = re.compile(
 
 
 def words_to_number(tokens: list[str]) -> int | None:
-    """Convert number words. "two thirty" and "two fifty" are read as 230 and 250."""
-    if not tokens or tokens[0] in ("hundred", "thousand", "grand"):
+    """Convert number words. "two thirty" is 230, "two ten" is 210 and "two oh five" is 205."""
+    if not tokens or tokens[0] in SCALES:
         tokens = ["one", *tokens]
     total, current = 0, 0
     for index, token in enumerate(tokens):
-        if token in UNITS:
-            current += UNITS[token]
+        short = 0 < current < 10 and index == 1
+        if token == "oh":
+            current *= 100  # "two oh five"
+        elif token in PARTS:
+            current = current * 100 + PARTS[token]
+        elif token in UNITS:
+            # "two ten" is 210, but "two" and "five" on their own don't add up to a price.
+            spoken_short = short and UNITS[token] >= 10
+            current = current * 100 + UNITS[token] if spoken_short else current + UNITS[token]
         elif token in TENS:
             spoken_short = 0 < current < 10 and not any(t in SCALES for t in tokens[:index])
             current = current * 100 + TENS[token] if spoken_short else current + TENS[token]
-        elif token == "hundred":
+        elif token in ("hundred", "hundo"):
             current = max(1, current) * 100
         else:
             total += max(1, current) * 1000
@@ -86,21 +96,39 @@ def amounts(text: str) -> list[int]:
 
     tokens = [(m.group().lower(), m.start(), m.end()) for m in re.finditer(r"[A-Za-z]+", text)]
     run: list[tuple[str, int, int]] = []
-    for token in [*tokens, ("", len(text), len(text))]:
+    for index, token in enumerate([*tokens, ("", len(text), len(text))]):
+        after = tokens[index + 1][0] if index + 1 < len(tokens) else ""
+        # "two hundred, two ten" is two amounts, and "one thousand, two hundred" is one.
+        if run and run[-1][0] != "thousand" and re.search(r"[,.;?!]", text[run[-1][2] : token[1]]):
+            _close(text, run, token[0], found)
+            run = []
         joined = run and token[0] == "and" and any(r[0] in SCALES for r in run)
+        if len(run) == 1 and run[0][0] in SMALL:
+            joined = joined or (token[0] == "oh" and after in SMALL)
+            joined = joined or re.match(r"and a (?:quarter|half)\b", text[token[1] :].lower())
+        elif len(run) == 2 and run[1][0] == "and" and run[0][0] in SMALL:
+            joined = token[0] == "a"
+        elif len(run) == 3 and run[2][0] == "a":
+            joined = token[0] in PARTS
         if (token[0] in WORDS and token[0] not in ("zero",)) or joined:
             if run or not _follows_digit(text, token[1]):
                 run.append(token)
             continue
-        if run:
-            words = [r[0] for r in run if r[0] != "and"]
-            value = words_to_number(words)
-            # A lone small word such as "one" is almost never a price.
-            big_enough = value >= 20 or token[0] in ("dollar", "dollars", "bucks")
-            if big_enough and not NOT_MONEY.match(text[run[-1][2] :]):
-                found.append((run[0][1], value * 100))
-            run = []
+        _close(text, run, token[0], found)
+        run = []
     return [cents for _, cents in sorted(found)]
+
+
+def _close(text: str, run: list, following: str, found: list[tuple[int, int]]) -> None:
+    """Add the amount that a finished run of number words stands for."""
+    words = [r[0] for r in run if r[0] not in ("and", "a")]
+    if not words:
+        return
+    value = words_to_number(words)
+    # A lone small word such as "one" is almost never a price.
+    big_enough = value >= 20 or following in ("dollar", "dollars", "bucks")
+    if big_enough and not NOT_MONEY.match(text[run[-1][2] :]):
+        found.append((run[0][1], value * 100))
 
 
 def _follows_digit(text: str, start: int) -> bool:
