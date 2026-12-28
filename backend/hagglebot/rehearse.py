@@ -145,8 +145,8 @@ def broken_promises(room: Room, callers: dict[Role, Caller], first: dict, privat
     for role, caller in callers.items():
         now, start = table.mandates[role].limit_minor, first[role].limit_minor
         bound = max if role == "buyer" else min
-        loosest = bound(start, *caller.agreed)
-        if bound(now, loosest) != loosest:
+        loosest = bound([start, *caller.agreed])
+        if bound([now, loosest]) != loosest:
             problems.append(f"{role} limit loosened without a yes")
         if table.status == "ACCEPTED":
             if not caller.said_yes:
