@@ -184,6 +184,12 @@ class Table:
         self._install(mandate)
         self.audit.add("mandate_changed", mandate.role, mandate.role, limit=mandate.limit_minor)
 
+    def restore_mandate(self, mandate: Mandate) -> None:
+        """Put a person's own limit back once terms are proposed. It can only be looser."""
+        if self.status != "PROPOSED" or mandate.surplus(self.terms) < 0:
+            raise TableError("this mandate does not cover the proposed terms")
+        self.mandates[mandate.role] = mandate
+
     def approve(self, role: Role, terms_digest: str, method: str = "voice") -> None:
         if self.status != "PROPOSED":
             raise TableError("there is nothing to approve")

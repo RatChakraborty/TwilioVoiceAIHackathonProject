@@ -303,3 +303,117 @@ async def test_a_double_click_places_one_hold(tmp_path):
     mandate = Mandate(role="buyer", **BUYER)
     await asyncio.gather(deals.seat(deal, mandate), deals.seat(deal, mandate))
     assert placed == [23_000]
+
+
+def paid_pair(client, payment="test_card"):
+    pair = new_pair(client)
+    for key, body in (("token", SELLER), ("buyer_token", {**BUYER, "payment": payment})):
+        body = {**body, "auto_close": True}
+        client.post("/api/me/mandate", json=body, headers=auth(pair[key]))
+    # The status changes a moment before the handoff opens.
+    wait_for(client, pair["buyer_token"], "ACCEPTED" if payment == "none" else "PAID")
+    for _ in range(100):
+        view = client.get("/api/me", headers=auth(pair["buyer_token"])).json()
+        if view["handoff"]:
+            return pair, view
+        client.portal.call(asyncio.sleep, 0.02)
+    raise AssertionError("the deal never settled")
+
+
+def post(client, token, path, body=None):
+    return client.post(f"/api/me/{path}", json=body or {}, headers=auth(token))
+
+
+def test_handoff_code_releases_the_money_to_the_seller(client):
+    pair, buyer = paid_pair(client)
+    seller, code = pair["token"], buyer["handoff"]["code"]
+    assert post(client, seller, "payout-account").json() == {"url": None}
+    wrong = "0000" if code != "0000" else "1111"
+    assert post(client, seller, "handoff-code", {"code": wrong}).status_code == 409
+    done = post(client, seller, "handoff-code", {"code": code}).json()["handoff"]
+    assert done["state"] == "COMPLETE" and done["payout_minor"] == buyer["terms"]["price_minor"]
+    assert post(client, seller, "refund").status_code == 409, "no refund after the payout"
+
+
+def test_seller_who_connects_late_is_still_paid_once(client):
+    pair, buyer = paid_pair(client)
+    post(client, pair["buyer_token"], "received")
+    before = client.get("/api/me", headers=auth(pair["token"])).json()["handoff"]
+    assert before["state"] == "COMPLETE" and not before["payout_id"]
+    for _ in range(2):
+        post(client, pair["token"], "payout-account")
+    after = client.get("/api/me", headers=auth(pair["token"])).json()
+    assert after["handoff"]["payout_minor"] == buyer["terms"]["price_minor"]
+    assert sum(e["action"] == "paid_out" for e in after["events"]) == 1
+
+
+def test_a_reported_problem_freezes_the_money_until_a_refund(client):
+    pair, buyer = paid_pair(client)
+    seller, code = pair["token"], buyer["handoff"]["code"]
+    assert post(client, pair["buyer_token"], "problem", {"note": "Wobbly legs"}).status_code == 200
+    assert post(client, seller, "handoff-code", {"code": code}).status_code == 409
+    view = post(client, seller, "refund").json()
+    assert view["handoff"]["state"] == "REFUNDED"
+    assert post(client, pair["buyer_token"], "received").status_code == 409
+
+
+def test_only_the_right_person_can_close(client):
+    pair, buyer = paid_pair(client)
+    assert post(client, pair["token"], "received").status_code == 403
+    assert post(client, pair["buyer_token"], "refund").status_code == 403
+    assert "code" not in client.get("/api/me", headers=auth(pair["token"])).json()["handoff"]
+    public = client.get(f"/api/deals/{pair['deal_id']}").json()["handoff"]
+    assert public == {"state": "WAITING"}
+    for _ in range(5):
+        post(client, pair["token"], "handoff-code", {"code": "x"})
+    late = post(client, pair["token"], "handoff-code", {"code": buyer["handoff"]["code"]})
+    assert late.status_code == 409, "codes can't be guessed forever"
+
+
+def test_an_unpaid_deal_can_be_paid_later(client):
+    pair, buyer = paid_pair(client, "none")
+    assert buyer["status"] == "ACCEPTED"
+    view = post(client, pair["buyer_token"], "pay", {"payment": "test_card"}).json()
+    assert view["status"] == "PAID"
+    assert view["payment"]["captured_minor"] == view["terms"]["price_minor"]
+    again = post(client, pair["buyer_token"], "pay", {"payment": "test_card"})
+    assert again.status_code == 409, "nobody pays twice"
+
+
+def test_unsigned_stripe_messages_are_refused(client):
+    assert client.post("/stripe/webhook", content=b"{}").status_code == 400
+
+
+def test_custom_listing(client):
+    body = {"title": "Oak desk", "asking_minor": 25_000, "standard": ["pickup"]}
+    chair = {"label": "Chair", "options": ["Chair included", "No chair"]}
+    pair = client.post("/api/deals", json={**body, "terms": [chair]}).json()
+    listing = client.get("/api/me", headers=auth(pair["token"])).json()["listing"]
+    assert [i["label"] for i in listing["issues"]] == ["Pickup", "Chair"]
+    bad = client.post("/api/deals", json={**body, "facts": ["Another buyer is interested"]})
+    assert bad.status_code == 409
+
+
+def test_market_finds_the_best_of_several_sellers_and_closes_one(client):
+    body = {**BUYER, "values": {**BUYER["values"], "handoff": {"collect": 0, "deliver": 1_000}}}
+    body["email"] = "sam@example.com"
+    market = client.post("/api/market", json=body).json()
+    offers = {s["id"]: s for s in market["sellers"]}
+    assert len(offers) == 3 and market["best"] in offers
+    assert all(s["simulated"] for s in offers.values())
+    assert "limit_minor" not in str(offers) and "mandate" not in str(offers)
+    best = offers[market["best"]]
+    assert best["terms"]["price_minor"] <= 23_000
+    path = f"/api/market/{market['id']}/take"
+    deal = client.post(path, json={"seller": market["best"]}).json()
+    view = client.get("/api/me", headers=auth(deal["token"])).json()
+    assert view["status"] == "PAID" and view["terms"] == best["terms"]
+    assert client.post(path, json={"seller": market["best"]}).status_code == 409
+
+
+def test_market_with_a_hopeless_limit_makes_no_deal(client):
+    market = client.post("/api/market", json={**BUYER, "limit_minor": 2_000}).json()
+    assert market["best"] is None
+    seller = market["sellers"][0]["id"]
+    path = f"/api/market/{market['id']}/take"
+    assert client.post(path, json={"seller": seller}).status_code == 409
