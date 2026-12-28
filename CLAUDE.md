@@ -1,0 +1,49 @@
+# Hagglebot
+
+Two people's agents haggle over a live phone call. Each person hears the whole haggle and can
+coach their own agent privately. Entry for Track 1 of the Twilio Voice AI Hackathon.
+
+Hagglebot is built alongside PACT (`RatChakraborty/Pact-Agentic-Commerce`), not on top of it. It
+carries over PACT's principles and keeps compatible field names so the two can merge later.
+
+## Rules the code must keep
+
+1. Code decides every number. The language model only turns decisions into speech and speech into
+   structured input.
+2. The model that speaks never receives a private limit.
+3. Every move passes `guard.check_move` before it is spoken or stored.
+4. A deal needs approval of the same version and digest from both sides. In hands-off mode the
+   approval is the mandate that the person confirmed beforehand.
+5. Agents may bargain hard but may not invent facts, such as rival buyers.
+6. Money is integer minor units (cents), never float.
+7. A deal is `PAID` only after the payment provider confirms the capture.
+8. Payments run in test mode. Live Stripe keys are refused.
+
+## Commands
+
+```bash
+cd backend && uv sync --extra test && uv run pytest -q
+cd backend && uv run python -m hagglebot.play
+cd backend && uv run uvicorn hagglebot.main:app --reload
+cd frontend && npm ci && npm run build
+```
+
+## Git policy
+
+These rules apply to every session.
+
+- All commits and pull requests are attributed only to RatChakraborty, as author and committer.
+  Verify both identities before committing. Add no AI co-author, trailer or footer.
+- Commit automatically whenever about 17 KB (17,000 bytes) of new or modified source code has been
+  written since the previous commit. Count changes across all files and tasks. Do not reset the
+  count between tasks unless a commit was made.
+- Exclude generated files, dependencies, lockfiles, binaries, build output, caches and temporary
+  files from the count.
+- Commit at the nearest coherent checkpoint without substantially exceeding the threshold.
+- Before committing, inspect the diff, run the relevant tests, and check that no secrets or
+  unintended files are staged.
+- Write concise, descriptive commit messages. Avoid messages such as "Update code."
+- Do not amend, squash, force-push or rewrite history without explicit authorization.
+- At the end of a session, commit remaining completed changes even if below the threshold.
+- Push only when explicitly authorized or when an existing repository policy requires it. Pushes
+  and pull requests use the owner's authenticated GitHub account.
