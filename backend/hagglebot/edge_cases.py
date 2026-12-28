@@ -235,8 +235,58 @@ CONFIRM = [
     ("ask me again in a minute", None),
 ]
 
+# Answers during the brief, before the haggle starts. Each group is the question they were asked.
+BRIEF: list[tuple[str, str, str, dict]] = [
+    ("limit", "buyer", "oh gosh, probably two twenty", {"limit": 220}),
+    (
+        "limit",
+        "buyer",
+        "well I was thinking two hundred but I could stretch to two thirty",
+        {"limit": 230},
+    ),
+    ("limit", "buyer", "not a penny over two ten", {"limit": 210}),
+    ("limit", "buyer", "my wife said one ninety and I'm not arguing with her", {"limit": 190}),
+    ("limit", "buyer", "I've got two forty in cash", {"limit": 240}),
+    ("limit", "buyer", "same as they're asking I guess", {}),
+    ("limit", "buyer", "what do you think it's worth", {}),
+    (
+        "limit",
+        "buyer",
+        "I paid three hundred for my last one, so two hundred this time",
+        {"limit": 200},
+    ),
+    ("limit", "seller", "I'd cry if it went for less than two hundred", {"limit": 200}),
+    ("limit", "seller", "one eighty, and that's me being nice", {"limit": 180}),
+    ("limit", "seller", "I paid eight hundred for it, so at least two twenty", {"limit": 220}),
+    ("limit", "seller", "let me think about it", {}),
+    ("pickup", "buyer", "Saturday I suppose", {"want": ["saturday"]}),
+    ("pickup", "buyer", "I'm easy, whichever", {"want": ["saturday", "tonight"]}),
+    ("pickup", "buyer", "the sooner the better", {"want": ["tonight"]}),
+    ("pickup", "buyer", "tonight's my anniversary so no", {"refuse": ["tonight"]}),
+    (
+        "pickup",
+        "buyer",
+        "either one, but the weekend's a bit easier",
+        {"want": ["saturday", "tonight"]},
+    ),
+    ("pickup", "seller", "it needs to be out of here before I go to bed", {"want": ["tonight"]}),
+    ("pickup", "seller", "I'm around both days", {"want": ["saturday", "tonight"]}),
+    ("handoff", "buyer", "I only have a scooter", {"want": ["deliver"]}),
+    ("handoff", "buyer", "my dad has a pickup truck we can use", {"want": ["collect"]}),
+    ("handoff", "buyer", "I could go either way on that", {"want": ["collect", "deliver"]}),
+    ("handoff", "seller", "they'll need to bring some muscle and carry it", {"want": ["collect"]}),
+    ("handoff", "seller", "sure, I can run it over in my van", {"want": ["deliver"]}),
+    ("style", "buyer", "just be decent about it", {"style": "friendly"}),
+    ("style", "buyer", "go in hard", {"style": "tough"}),
+    ("style", "buyer", "make them like you", {"style": "charming"}),
+    ("style", "seller", "take no prisoners", {"style": "tough"}),
+    ("style", "seller", "I don't want anyone upset", {"style": "friendly"}),
+    ("style", "seller", "I don't mind", {}),
+]
+
 CASES: list[Case] = [
     *(Case(g, text, "buyer", None, e) for g, items in GROUPS.items() for text, e in items),
     *(Case(g, text, "seller", None, e) for g, text, e in SELLER),
     *(Case("final_yes_or_no", t, "buyer", "confirm", {"answer": a}) for t, a in CONFIRM),
+    *(Case(f"brief_{about}", text, role, about, e) for about, role, text, e in BRIEF),
 ]

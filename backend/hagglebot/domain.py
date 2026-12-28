@@ -5,6 +5,7 @@ the limit is the price for that person's favourite package. Worse packages tight
 person accepts, and nothing ever loosens the limit. A buyer with a $230 limit can never pay $231.
 """
 
+import re
 from itertools import product
 from typing import Literal
 
@@ -162,3 +163,21 @@ def describe_package(listing: Listing, package: Package, against: Package | None
     if len(parts) < 2:
         return "".join(parts)
     return ", ".join(parts[:-1]) + " and " + parts[-1]
+
+
+def option_words(option: Option, issue: Issue) -> list[str]:
+    """Words that point at one option. Words shared with the other options tell us nothing."""
+    others = " ".join(o.label.lower() for o in issue.options if o.id != option.id)
+    label = [
+        w for w in re.findall(r"[a-z]+", option.label.lower()) if len(w) > 3 and w not in others
+    ]
+    ignore = {"buyer", "seller", "with", "pickup", "included"}
+    return [option.id.replace("_", " "), *option.keywords, *(w for w in label if w not in ignore)]
+
+
+def mentions(text: str, words: list[str]) -> re.Match | None:
+    for word in words:
+        match = re.search(rf"\b{re.escape(word.lower())}(?:s|ed|ing|y)?\b", text.lower())
+        if match:
+            return match
+    return None

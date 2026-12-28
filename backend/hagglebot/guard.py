@@ -2,7 +2,7 @@
 
 import re
 
-from .domain import Listing, Mandate, Move, Terms
+from .domain import Issue, Listing, Mandate, Move, Terms, mentions, option_words
 
 
 class Blocked(Exception):
@@ -70,6 +70,44 @@ SPELLED = re.compile(
 
 def _cents(text: str) -> int:
     return round(float(text.replace(",", "")) * 100)
+
+
+def _named(text: str, issue: Issue) -> set[str]:
+    """The options of one issue that a line mentions."""
+    text, named = text.lower(), set()
+    # Whole phrases go first, so that "no delivery" is not read as "delivery".
+    whole = sorted(
+        ((p.lower(), o.id) for o in issue.options for p in (o.phrase, o.label)),
+        key=lambda pair: -len(pair[0]),
+    )
+    for phrase, option in whole:
+        if re.search(rf"\b{re.escape(phrase)}\b", text):
+            named.add(option)
+            text = re.sub(rf"\b{re.escape(phrase)}\b", " ", text)
+    named |= {o.id for o in issue.options if mentions(text, option_words(o, issue))}
+    return named
+
+
+def check_options(text: str, move: Move, listing: Listing, before: Terms | None) -> str | None:
+    """Return why a line describes the wrong package, or None.
+
+    It may not name an option that is not in the move, and must name each one that is new.
+    """
+    offered = [t.options for t in (move.terms, move.alternative) if t]
+    if move.action == "walk" or not offered:
+        return None
+    for issue in listing.issues:
+        if len(issue.options) < 2:
+            continue
+        chosen = {o[issue.id] for o in offered}
+        named = _named(text, issue)
+        if named - chosen:
+            return "wrong option"
+        old = before.options.get(issue.id) if before else None
+        new = {c for c in chosen if c != old}
+        if new - named and (move.alternative or before is None or old not in chosen):
+            return "missing option"
+    return None
 
 
 def check_speech(text: str, move: Move, public_text: str, max_chars: int = 320) -> str | None:

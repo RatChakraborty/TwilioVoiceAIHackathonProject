@@ -104,7 +104,7 @@ async def test_a_doubtful_yes_is_asked_again():
 async def test_messages_are_passed_on_only_when_both_agree():
     hears, *_ = listener("tell")
     heard = await hears.hear("tell them I live nearby", LISTING, "buyer")
-    assert heard.remark == "My client live nearby" or "nearby" in heard.remark
+    assert heard.remark == "My client lives nearby"
     hears, *_ = listener("none")
     assert not (await hears.hear("tell them I live nearby", LISTING, "buyer")).remark
 

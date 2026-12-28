@@ -30,7 +30,9 @@ def actions(heard: Heard, focus: str | None) -> dict:
     found: dict = {}
     if heard.limit_minor is not None:
         found["limit"] = heard.limit_minor / 100
-    if heard.counter_minor is not None:
+    if focus == "limit" and heard.limit_minor is None and heard.counter_minor is not None:
+        found["limit"] = heard.counter_minor / 100  # The brief treats any price as the answer.
+    elif heard.counter_minor is not None and focus != "limit":
         found["counter"] = heard.counter_minor / 100
     for name in ("accept", "walk", "hold", "repeat"):
         if getattr(heard, name):

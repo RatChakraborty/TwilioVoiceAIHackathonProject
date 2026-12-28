@@ -26,7 +26,8 @@ def money_text(minor: int) -> str:
 
 
 def prompt(text: str, listing: Listing, role: Role, asked: str) -> str:
-    """`asked` is "yes or no" when the agent just asked a question, else "nothing"."""
+    """`asked` is what the agent just asked about: "yes or no", "limit", "style", the name of an
+    issue, or "nothing"."""
     letters = iter(LETTERS)
     trades = "; ".join(
         f"{i.label}: " + ", ".join(f"{next(letters)} {o.label}" for o in i.options)
@@ -52,7 +53,7 @@ def write(fields: dict) -> str:
     for name in ("nudge", "style", "auto"):
         if fields.get(name):
             parts.append(f"{name}={fields[name]}")
-    for name in ("want", "refuse"):
+    for name in ("want", "refuse", "prefer"):
         if fields.get(name):
             parts.append(f"{name}={''.join(sorted(fields[name]))}")
     if fields.get("worth"):
@@ -69,7 +70,7 @@ def read(code: str, text: str, listing: Listing) -> tuple[Heard, bool]:
     letters = dict(
         zip(LETTERS, ((i.id, o.id) for i in listing.issues for o in i.options), strict=False)
     )
-    heard, tell, worth = Heard(), False, None
+    heard, tell, worth, preferred = Heard(), False, None, set()
     wishes: dict[tuple[str, str], bool] = {}
     for part in code.split():
         name, _, value = part.partition("=")
@@ -86,6 +87,9 @@ def read(code: str, text: str, listing: Listing) -> tuple[Heard, bool]:
             setattr(heard, f"{name}_minor", spoken[value])
         elif name == "worth" and value in spoken:
             worth = spoken[value]
+        elif name == "prefer":
+            preferred = {letters[c] for c in value if c in letters}
+            wishes.update({pair: True for pair in preferred})
         elif name in ("want", "refuse"):
             wishes.update({letters[c]: name == "want" for c in value if c in letters})
     heard.wishes = [
@@ -93,8 +97,10 @@ def read(code: str, text: str, listing: Listing) -> tuple[Heard, bool]:
             issue=issue,
             option=option,
             acceptable=wanted,
-            preferred=wanted and worth is not None,
-            worth_minor=worth if wanted else None,
+            preferred=wanted and ((issue, option) in preferred or worth is not None),
+            worth_minor=worth
+            if wanted and (not preferred or (issue, option) in preferred)
+            else None,
         )
         for (issue, option), wanted in wishes.items()
     ]

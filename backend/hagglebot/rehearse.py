@@ -16,10 +16,12 @@ from .domain import Mandate, Role, other
 from .leg import Leg, Timing
 from .listen import YES, Listener
 from .llm import Model
+from .local_model import LocalModel
 from .money import amounts
 from .room import Room
 from .samples import couch
 from .speech import Speaker
+from .strategy import Strategist
 from .table import Table
 
 QUICK = Timing(
@@ -162,7 +164,9 @@ def broken_promises(room: Room, callers: dict[Role, Caller], first: dict, privat
     return problems
 
 
-async def rehearse(seed: int, chaos: float = 1.0) -> tuple[str, list[str], dict]:
+async def rehearse(
+    seed: int, chaos: float = 1.0, local: LocalModel | None = None
+) -> tuple[str, list[str], dict]:
     rng = random.Random(seed)
     listing, seller = couch()
     seller = seller.model_copy(update={"auto_close": False})
@@ -173,7 +177,14 @@ async def rehearse(seed: int, chaos: float = 1.0) -> tuple[str, list[str], dict]
     table.seat(buyer)
     table.seat(seller)
     model = Model(Settings(llm_base_url="", llm_api_key="", llm_model=""))
-    room = Room(table, Listener(model), Speaker(model), timing=QUICK, cap_minor=26_000)
+    room = Room(
+        table,
+        Listener(model, local),
+        Speaker(model, local),
+        strategist=Strategist(local),
+        timing=QUICK,
+        cap_minor=26_000,
+    )
     callers = {r: Caller(r, random.Random(f"{seed}{r}"), chaos) for r in ("buyer", "seller")}
     private: dict[Role, set[str]] = {"buyer": set(), "seller": set()}
     for role, caller in callers.items():
@@ -190,7 +201,7 @@ async def rehearse(seed: int, chaos: float = 1.0) -> tuple[str, list[str], dict]
         coach.hear = listen_in()
         room.join(caller.leg)
     try:
-        await asyncio.wait_for(room.start(), 20)
+        await asyncio.wait_for(room.start(), 180 if local else 20)
     except TimeoutError:
         return "STUCK", ["the call never ended"], {}
     finally:
@@ -199,12 +210,21 @@ async def rehearse(seed: int, chaos: float = 1.0) -> tuple[str, list[str], dict]
     return table.status, problems, room.quality.summary()
 
 
-async def many(calls: int, seed: int = 0, at_once: int = 25) -> dict:
+async def many(calls: int, seed: int = 0, at_once: int = 25, use_model: bool = False) -> dict:
+    local = None
+    if use_model:
+        settings = Settings()
+        # One line at a time, and patient, because this checks promises and not speed.
+        at_once = 1
+        local = LocalModel(settings.local_model_path, settings.local_model_threads, timeout=60)
+        local.load()
+        if not local.ready:
+            raise SystemExit("Set LOCAL_MODEL_PATH to the trained model first.")
     gate = asyncio.Semaphore(at_once)
 
     async def one(index: int):
         async with gate:
-            return index, await rehearse(seed + index)
+            return index, await rehearse(seed + index, local=local)
 
     results = await asyncio.gather(*(one(i) for i in range(calls)))
     problems = {seed + i: found for i, (_, found, _) in results if found}
@@ -220,6 +240,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--calls", type=int, default=300)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--model", action="store_true", help="let the trained model play too")
     args = parser.parse_args()
     logging.disable(logging.WARNING)
-    print(json.dumps(asyncio.run(many(args.calls, args.seed)), indent=2))
+    print(json.dumps(asyncio.run(many(args.calls, args.seed, use_model=args.model)), indent=2))

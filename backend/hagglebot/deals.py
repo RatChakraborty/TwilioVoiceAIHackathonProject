@@ -25,6 +25,7 @@ from .room import Room
 from .samples import SAMPLES
 from .speech import Speaker
 from .store import Store
+from .strategy import Strategist
 from .table import Table, TableError
 
 log = logging.getLogger(__name__)
@@ -110,7 +111,8 @@ class Deals:
         self.model = model or Model(settings)
         self.local = LocalModel(settings.local_model_path, settings.local_model_threads)
         self.listener = Listener(self.model, self.local)
-        self.speaker = Speaker(self.model)
+        self.speaker = Speaker(self.model, self.local)
+        self.strategist = Strategist(self.local)
         self.payments = payments or (
             StripePayments(settings.stripe_secret_key, allow_live=settings.live_payments)
             if settings.stripe_secret_key
@@ -303,6 +305,7 @@ class Deals:
                 on_change=lambda event: self.changed(deal),
                 settle=lambda: self.settle(deal),
                 timing=self.timing,
+                strategist=self.strategist,
             )
         return deal.room
 

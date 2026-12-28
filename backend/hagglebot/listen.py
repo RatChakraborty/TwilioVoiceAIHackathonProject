@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .domain import Listing, Role, Style
+from .domain import Listing, Role, Style, mentions, option_words
 from .llm import Model, ModelUnavailable
 from .money import amounts
 
@@ -175,24 +175,6 @@ WORTH = re.compile(
 )
 
 
-def _option_words(option, issue) -> list[str]:
-    """Words that point at one option. Words shared with the other options tell us nothing."""
-    others = " ".join(o.label.lower() for o in issue.options if o.id != option.id)
-    label = [
-        w for w in re.findall(r"[a-z]+", option.label.lower()) if len(w) > 3 and w not in others
-    ]
-    ignore = {"buyer", "seller", "with", "pickup", "included"}
-    return [option.id.replace("_", " "), *option.keywords, *(w for w in label if w not in ignore)]
-
-
-def _mentions(text: str, words: list[str]) -> re.Match | None:
-    for word in words:
-        match = re.search(rf"\b{re.escape(word.lower())}(?:s|ed|ing|y)?\b", text.lower())
-        if match:
-            return match
-    return None
-
-
 def wishes_by_rule(text: str, listing: Listing, focus: str | None = None) -> list[OptionWish]:
     """Find options in plain speech. `focus` is the issue the agent just asked about."""
     found: list[OptionWish] = []
@@ -201,7 +183,7 @@ def wishes_by_rule(text: str, listing: Listing, focus: str | None = None) -> lis
         hits: list[OptionWish] = []
         for clause in clauses:
             for option in issue.options:
-                match = _mentions(clause, _option_words(option, issue))
+                match = mentions(clause, option_words(option, issue))
                 if not match or any(h.option == option.id for h in hits):
                     continue
                 refused = bool(REFUSE.search(clause[: match.start()]))
@@ -269,7 +251,23 @@ def by_rule(text: str, listing: Listing, role: Role, focus: str | None = None) -
     return heard
 
 
+VERBS = "live|need|want|love|like|drive|work|know|think|collect|own|hope|play|study|teach"
+
+
 def _third_person(remark: str) -> str:
+    remark = re.sub(
+        rf"\bI ((?:really |just )?(?:{VERBS}))\b",
+        lambda m: (
+            "I "
+            + (
+                m[1][:-1] + "ies"
+                if m[1].endswith("dy")
+                else m[1] + ("es" if m[1].endswith("ch") else "s")
+            )
+        ),
+        remark,
+        flags=re.IGNORECASE,
+    )
     swaps = {
         "i'm": "my client is",
         "i've": "my client has",
@@ -307,10 +305,11 @@ class Listener:
     ) -> Heard:
         rules = by_rule(text, listing, role, focus)
         if self.local and self.local.path:
-            # The brief asks narrow questions, which the rules already read well.
-            if not self.local.ready or focus not in (None, "confirm"):
+            if not self.local.ready:
                 return rules
-            found = await self.local.hear(text, listing, role, focus == "confirm")
+            topics = {None: "nothing", "confirm": "yes or no", "limit": "limit", "style": "style"}
+            about = topics.get(focus) or listing.issue(focus).label
+            found = await self.local.hear(text, listing, role, about)
             return self._merge(*found, rules, text) if found else rules
         if not self.model.ready:
             return rules

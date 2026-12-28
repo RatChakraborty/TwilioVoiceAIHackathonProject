@@ -88,12 +88,15 @@ def test_templates_always_pass_the_guard():
 
 
 async def test_unsafe_model_lines_are_replaced():
-    model = fake_model("I'd go to $230 but there's another buyer.", "How does $190 sound?")
+    model = fake_model(
+        "I'd go to $230 but there's another buyer.",
+        "How does $190 sound, on Saturday, if we haul it?",
+    )
     speaker = Speaker(model)
     first = await speaker.say(LISTING, offer(19_000), "friendly", [], "")
     second = await speaker.say(LISTING, offer(19_000), "friendly", [], "")
     assert "$190" in first and "another buyer" not in first
-    assert second == "How does $190 sound?"
+    assert second == "How does $190 sound, on Saturday, if we haul it?"
     assert speaker.rejected == 1
 
 

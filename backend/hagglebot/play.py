@@ -11,8 +11,10 @@ from .config import Settings
 from .domain import describe_package, dollars
 from .listen import Listener
 from .llm import Model
+from .local_model import LocalModel
 from .samples import SAMPLES
 from .speech import Speaker
+from .strategy import Strategist
 from .table import Table
 
 
@@ -21,8 +23,11 @@ async def ask(prompt: str) -> str:
 
 
 async def play(sample: str) -> None:
-    model = Model(Settings())
-    listener, speaker = Listener(model), Speaker(model)
+    settings = Settings()
+    model = Model(settings)
+    local = LocalModel(settings.local_model_path, settings.local_model_threads)
+    local.load()
+    listener, speaker, strategist = Listener(model, local), Speaker(model, local), Strategist(local)
     listing, seller = SAMPLES[sample]()
     table = Table("practice", listing)
 
@@ -40,7 +45,7 @@ async def play(sample: str) -> None:
     print("\nThe haggle begins. Enter keeps listening. Type to whisper to your agent.\n")
     said = ""
     while table.status == "NEGOTIATING":
-        move = table.plan()
+        move = await strategist.next_move(table)
         style = table.mandates[move.role].style
         said = await speaker.say(listing, move, style, table.history, said, table.seed)
         table.commit(move)
