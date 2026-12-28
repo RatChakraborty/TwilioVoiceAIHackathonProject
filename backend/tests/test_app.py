@@ -282,3 +282,21 @@ async def test_outbound_calls_are_opt_in_and_limited(tmp_path):
         with pytest.raises(CallError):
             await phone.ring(other, "buyer")
     assert len(placed) == 3
+
+
+async def test_a_double_click_places_one_hold(tmp_path):
+    config = settings(tmp_path)
+    deals = Deals(config, timing=QUICK)
+    placed = []
+    place = deals.payments.demo_hold
+
+    async def slow(deal_id, amount):
+        placed.append(amount)
+        await asyncio.sleep(0.01)
+        return await place(deal_id, amount)
+
+    deals.payments.demo_hold = slow
+    deal = deals.create_practice()
+    mandate = Mandate(role="buyer", **BUYER)
+    await asyncio.gather(deals.seat(deal, mandate), deals.seat(deal, mandate))
+    assert placed == [23_000]

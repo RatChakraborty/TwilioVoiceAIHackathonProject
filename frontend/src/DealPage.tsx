@@ -28,6 +28,14 @@ export function DealPage(props: { token?: string; dealId?: string; config: Confi
           Asking {dollars(view.listing.asking_minor)}. {view.listing.description}
         </p>
         <Progress view={view} />
+        {role && (
+          <p className="quiet">
+            <a href={`#/deal/${view.deal_id}`} target="_blank" rel="noreferrer">
+              Open the view-only page
+            </a>{" "}
+            to show the haggle on a big screen. It has no private details.
+          </p>
+        )}
       </header>
       {done && <Result view={view} token={token} />}
       <div className={role ? "room" : "room wide"}>
@@ -314,7 +322,7 @@ function Handset({ view, token, config }: { view: View; token: string; config: C
     view.asking
       ? ["Yes", "No thanks"]
       : view.status === "NEGOTIATING"
-        ? ["Hold firm", "Take that deal", "Go a bit lower"].slice(0, role === "buyer" ? 3 : 2)
+        ? ["Hold firm", "Take that deal", "Walk away"]
         : [];
   if (DONE.includes(view.status) && phone.state === "idle") return null;
   return (

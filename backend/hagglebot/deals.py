@@ -25,7 +25,7 @@ from .table import Table, TableError
 
 log = logging.getLogger(__name__)
 FINISHED = ("ACCEPTED", "PAID", "NO_DEAL", "CANCELLED")
-MAX_DEALS_PER_DAY = 1_000
+MAX_DEALS_PER_DAY = 500
 Payment = Literal["none", "test_card", "card"]
 
 
@@ -56,6 +56,8 @@ class Deal:
     room: Room | None = None
     briefings: dict[Role, Briefing] = field(default_factory=dict)
     lines: list[dict] = field(default_factory=list)
+    # One change at a time, so a double click cannot place two holds.
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     def dump(self) -> dict:
         return {
@@ -180,6 +182,11 @@ class Deals:
     ) -> None:
         """Confirm one side's mandate. A buyer's hold is placed first, so a haggle that starts at
         once is already covered."""
+        async with deal.lock:
+            await self._seat(deal, mandate, payment, return_url)
+        self.maybe_start(deal)
+
+    async def _seat(self, deal: Deal, mandate: Mandate, payment: Payment, url: str) -> None:
         role = mandate.role
         mandate = mandate.model_copy(update={"name": deal.people[role].name})
         if role == "seller" and mandate.limit_minor > deal.table.listing.asking_minor:
@@ -188,10 +195,9 @@ class Deals:
         if role == "buyer":
             if deal.practice:
                 payment = "test_card"
-            await self._cover(deal, mandate.limit_minor, payment, return_url)
+            await self._cover(deal, mandate.limit_minor, payment, url)
         deal.table.seat(mandate)
         self.changed(deal)
-        self.maybe_start(deal)
 
     async def _cover(self, deal: Deal, limit_minor: int, payment: Payment, url: str) -> None:
         """Make sure any card hold is large enough for the limit."""
@@ -214,10 +220,14 @@ class Deals:
             log.warning("practice deal %s goes ahead without a hold", deal.id)
 
     async def refresh_hold(self, deal: Deal) -> None:
-        if deal.hold and deal.hold.status == "PENDING":
+        async with deal.lock:
+            if deal.hold is None or deal.hold.status != "PENDING":
+                return
+            before = deal.hold.status
             deal.hold = await self.payments.refresh(deal.hold)
-            self.changed(deal)
-            self.maybe_start(deal)
+            if deal.hold.status != before:
+                self.changed(deal)
+        self.maybe_start(deal)
 
     def briefing(self, deal: Deal, role: Role) -> Briefing:
         if role not in deal.briefings:

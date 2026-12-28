@@ -14,7 +14,9 @@ def _flag(name: str, default: bool = False) -> bool:
 
 @dataclass(frozen=True)
 class Settings:
-    public_url: str = field(default_factory=lambda: _env("PUBLIC_URL", "http://localhost:8000"))
+    public_url: str = field(
+        default_factory=lambda: _env("PUBLIC_URL", "http://localhost:8000").rstrip("/")
+    )
     database_path: str = field(default_factory=lambda: _env("DATABASE_PATH", "data/hagglebot.db"))
     outbox_path: str = field(default_factory=lambda: _env("OUTBOX_PATH", "data/outbox"))
 
@@ -30,7 +32,6 @@ class Settings:
     twilio_auth_token: str = field(default_factory=lambda: _env("TWILIO_AUTH_TOKEN"))
     twilio_number: str = field(default_factory=lambda: _env("TWILIO_PHONE_NUMBER"))
     twilio_tts_provider: str = field(default_factory=lambda: _env("TWILIO_TTS_PROVIDER"))
-    voice_host: str = field(default_factory=lambda: _env("VOICE_HOST"))
     voice_buyer: str = field(default_factory=lambda: _env("VOICE_BUYER_AGENT"))
     voice_seller: str = field(default_factory=lambda: _env("VOICE_SELLER_AGENT"))
     # Outbound calls cost money, so they stay off until someone turns them on.
@@ -61,7 +62,3 @@ class Settings:
     @property
     def mail_ready(self) -> bool:
         return bool(self.sendgrid_api_key and self.mail_from)
-
-    @property
-    def secure(self) -> bool:
-        return self.public_url.startswith("https://")

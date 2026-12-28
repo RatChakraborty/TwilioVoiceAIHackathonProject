@@ -157,3 +157,6 @@ async def test_mail_is_saved_without_an_account_and_sent_with_one(tmp_path):
     online = Mailer(settings, httpx.MockTransport(handler))
     assert await online.send("sam@example.com", "s", "t", "h") == "sent"
     assert seen[0]["personalizations"][0]["to"][0]["email"] == "sam@example.com"
+    for _ in range(6):
+        last = await online.send("Sam@example.com", "s", "t", "h")
+    assert last == "failed" and len(seen) == 5

@@ -14,6 +14,9 @@ from .domain import Listing, Role, Terms, dollars
 from .payments import Hold
 
 log = logging.getLogger(__name__)
+# Anyone can type any address, so nobody can use this site to flood an inbox.
+PER_ADDRESS_PER_DAY = 5
+PER_DAY = 90
 ADDRESS = re.compile(r"[^@\s<>,;:\"']{1,64}@[^@\s<>,;:\"']+\.[^@\s<>,;:\"'.]{2,}")
 
 
@@ -90,6 +93,7 @@ class Mailer:
     def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
         self.settings = settings
         self.client = httpx.AsyncClient(timeout=10, transport=transport)
+        self.recent: list[tuple[float, str]] = []
 
     async def send(self, to: str, subject: str, text: str, html: str) -> str:
         """Returns "sent", "saved" when no mail account is set up, or "failed"."""
@@ -102,6 +106,13 @@ class Mailer:
             message = {"to": to, "subject": subject, "text": text, "html": html}
             (folder / name).write_text(json.dumps(message, indent=2))
             return "saved"
+        now, address = time.time(), to.lower()
+        self.recent = [entry for entry in self.recent if entry[0] > now - 86_400]
+        to_them = sum(entry[1] == address for entry in self.recent)
+        if to_them >= PER_ADDRESS_PER_DAY or len(self.recent) >= PER_DAY:
+            log.warning("email limit reached")
+            return "failed"
+        self.recent.append((now, address))
         body = {
             "personalizations": [{"to": [{"email": to}]}],
             "from": {"email": self.settings.mail_from, "name": "Hagglebot"},
