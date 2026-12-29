@@ -14,7 +14,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from .advisor import Coach
-from .answers import DUNNO, as_answer, look_up, private, spoken_question
+from .answers import DUNNO, as_answer, look_up, passed_on, private, spoken_question
 from .domain import Move, Role, Terms, describe_package, dollars, other
 from .guard import Blocked
 from .leg import Leg, Timing
@@ -405,9 +405,7 @@ class Room:
             await self._caught_up(role)
             self._asked_at[role] = asyncio.get_running_loop().time()
             self.emit("asked", role=role)
-            await leg.tell(
-                f"They want to know: {question.rstrip('.?! ')}? What should I tell them?"
-            )
+            await leg.tell(f"{passed_on(question)} What should I tell them?")
             reply = await asyncio.wait_for(wanted, self.timing.answer_seconds)
         except TimeoutError:
             return "My client isn't sure about that one."
@@ -495,9 +493,10 @@ class Room:
         self.quality.whispers.append(asyncio.get_running_loop().time() - began)
         self.revision += 1
         spoken = reply.text
-        if missed and reply.resume and self.table.history[-1].terms:
+        latest = self.table.history[-1] if self.table.history else None
+        if missed and reply.resume and latest and latest.terms:
             # They talked over the other side, so say what they missed.
-            theirs = dollars(self.table.history[-1].terms.price_minor)
+            theirs = dollars(latest.terms.price_minor)
             if theirs not in spoken:
                 spoken += f" They'd just said {theirs}."
         if reply.ask:

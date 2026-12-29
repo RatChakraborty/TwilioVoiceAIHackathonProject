@@ -109,3 +109,19 @@ def as_answer(reply: str, question: str, role: Role) -> str:
 def spoken_question(ask: str, role: Role) -> str:
     """ "If it has stains" becomes a line that the agent can say to the other side."""
     return f"My client would like to know {ask}."
+
+
+VERBS = "is|are|do|does|did|was|were|can|could|would|will|has|have"
+TOLD_AS = re.compile(
+    rf"^(?:if|whether|how|what|when|where|why|which|who)\b(?! (?:{VERBS})\b)", re.IGNORECASE
+)
+
+
+def passed_on(question: str) -> str:
+    """The other side's question, as an agent repeats it to its own person."""
+    question = question.strip(" .?!")
+    if not TOLD_AS.match(question):
+        return f"They want to know: {question}?"
+    for word, mine in (("they're", "you're"), ("they", "you"), ("their", "your"), ("them", "you")):
+        question = re.sub(rf"\b{word}\b", mine, question, flags=re.IGNORECASE)
+    return f"They want to know {question[:1].lower() + question[1:]}."

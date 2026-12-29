@@ -420,3 +420,35 @@ async def test_a_broken_line_does_not_stop_the_other_person():
     seller.when("Do you accept", "yes")
     table = await finish(room)
     assert table.status == "ACCEPTED" and not room.legs["buyer"].open
+
+
+async def test_one_agent_can_ask_the_other_a_question():
+    """Between two agents, the other side's agent answers from what it knows or asks its own person."""
+    buyer, seller = Phone("buyer"), Phone("seller")
+    buyer.when("My client is asking", "ask them if it has any stains")
+    room = build(buyer, seller)
+    await finish(room)
+    assert any("would like to know if it has any stains" in line for line in seller.lines)
+    asked = next(i for i, line in enumerate(room.lines) if "would like to know" in line["text"])
+    assert room.lines[asked]["role"] == "buyer"
+    assert "stains" in room.lines[asked + 1]["text"] and room.lines[asked + 1]["role"] == "seller"
+
+
+async def test_a_person_is_asked_in_private_when_their_agent_does_not_know():
+    buyer, seller = Phone("buyer"), Phone("seller")
+    buyer.when("My client is asking", "ask them if they have a dog")
+    seller.when("What should I tell them", "no, never had one")
+    room = build(buyer, seller)
+    await finish(room)
+    assert not any("What should I tell them" in line for line in buyer.lines)
+    assert "They want to know if you have a dog. What should I tell them?" in seller.lines
+    assert any("Never had one" in line for line in buyer.lines)
+
+
+async def test_whispering_before_the_first_offer_is_fine():
+    buyer, seller = Phone("buyer"), Phone("seller")
+    buyer.when("Here we go", "hold firm", "go a bit lower")
+    for phone in (buyer, seller):
+        phone.when("Do you accept", "yes")
+    room = build(buyer, seller)
+    assert (await finish(room)).status == "ACCEPTED"
