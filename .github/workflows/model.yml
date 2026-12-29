@@ -46,7 +46,17 @@ jobs:
           uv run python -m hagglebot.get_model "$LOCAL_MODEL_PATH"
       - name: Practice exam
         if: steps.pin.outputs.sha != ''
-        run: uv run python -m hagglebot.exam --failures --at-least 0.86 --unasked-at-most 0.07
+        run: uv run python -m hagglebot.exam --failures --at-least 0.88 --unasked-at-most 0.05
+      - name: The same exam, heard over a phone line
+        if: steps.pin.outputs.sha != ''
+        run: uv run python -m hagglebot.exam --spoken --failures --at-least 0.80 --unasked-at-most 0.08
+      - name: People who haggle for themselves, typed and heard over a phone line
+        if: steps.pin.outputs.sha != ''
+        run: |
+          uv run python -m hagglebot.exam --talk --failures --at-least 0.85 --unasked-at-most 0.07
+          uv run python -m hagglebot.exam --talk --spoken --failures --at-least 0.85 --unasked-at-most 0.07
       - name: Whole calls with the model playing both sides
         if: steps.pin.outputs.sha != ''
-        run: uv run python -m hagglebot.rehearse --model --calls 6 --chaos 0.3
+        run: |
+          uv run python -m hagglebot.rehearse --model --calls 6 --chaos 0.3
+          uv run python -m hagglebot.rehearse --model --direct --calls 6 --chaos 0.3

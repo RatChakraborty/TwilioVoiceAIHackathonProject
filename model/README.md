@@ -51,17 +51,30 @@ It takes about eleven hours on four processor cores with 15 GB of memory, withou
 
 ## Results
 
-| | Written rules | First model | Second model | Average (final) |
-| --- | --- | --- | --- | --- |
-| Practice exam, 207 cases, right | 50.2% | 87.9% | 87.4% | 89.4% |
-| Practice exam, wrong without asking | 29.0% | 3.9% | 5.8% | 4.8% |
-| Phrases kept out of training, 95, right | not run | 77.9% | 76.8% | 77.9% |
-| Tactics that match self-play, 150 | 59.3% (always steady) | 81.3% | 84.7% | 81.3% |
-| Final exam, 77 cases, right | 50.6% | not run | not run | 89.6% |
-| Final exam, wrong without asking | 24.7% | not run | not run | 0% |
+| | Written rules | First model | Second model | Average (published first) | After real calls (final) |
+| --- | --- | --- | --- | --- | --- |
+| Practice exam, 207 cases, right | 54.6% | 87.9% | 87.4% | 89.4% | 91.3% |
+| Practice exam, wrong without asking | 24.2% | 3.9% | 5.8% | 4.8% | 2.4% |
+| The same over a phone line, right | 49.8% | not run | not run | 83.1% | 84.1% |
+| The same over a phone line, wrong without asking | 25.1% | not run | not run | 6.3% | 5.3% |
+| People without an agent, 46 cases, right | 95.7% | not run | not run | 73.9% | 91.3% |
+| Questions answered from known facts, 18, right | 100% | not run | not run | 55.6% | 100% |
+| Phrases kept out of training, 95, right | not run | 77.9% | 76.8% | 77.9% | 80.0% |
+| Tactics that match self-play | 52% to 59% (always steady) | 81.3% | 84.7% | 81.3% | 85.8% |
+| Final exam, 77 cases, right | 55.8% | not run | not run | 89.6% | 90.9% |
+| Final exam, wrong without asking | 19.5% | not run | not run | 0% | 0% |
+| Final exam for people without an agent, 40 cases, right | 50.0% | not run | not run | 67.5% | 82.5% |
+| The same, wrong without asking | 10.0% | not run | not run | 7.5% | 7.5% |
 
-The three models are too close for the practice exam to separate them. We chose the average because it
+The first three models are too close for the practice exam to separate them. We chose the average because it
 had the best practice score and spoke well. The second model repeated itself about an item's flaws.
+
+The final model starts from that average and learns real calls on top. Averaging it with its own starting point was no
+better, with 80.4% for people without an agent.
+
+**The written rules look best on the 46 practice cases for people without an agent, and that is misleading.** We wrote
+those rules after reading the cases. On the 40 final cases, written afterwards and scored once, the rules fell to 50% and
+the model held at 82.5%. The server uses the model first and the rules as a check on it.
 
 A model that also learned from the public conversations below scored 88.9% on the practice exam and
 77.9% on the unseen phrases, which is no real gain, so the final model doesn't use them.
@@ -80,8 +93,11 @@ is worth.
 
 - We wrote both the training examples and the exams, so the scores show how the model compares with our
   rules. They don't predict accuracy with real callers.
-- The 207-case exam guided our choices along the way. The 77 cases behind `--final` do not, and are
-  scored once, on the finished model.
+- The practice exams guided our choices along the way. The cases behind `--final` do not. Each published
+  version is scored on them once.
+- The phone line is simulated, with synthetic voices and our own speech recognizer. Twilio's recognizer and real voices will
+  make different mistakes.
+- Four of the 95 kept-out phrases are short ones that turned up again in the later training data.
 - The debate let through a few dozen lines that describe a condition the listing never mentions. The
   server's speech check now stops such lines.
 - The phrase bank and the debate share a style, and the model picks that style up. `check.py --trained`

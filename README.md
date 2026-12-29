@@ -80,26 +80,29 @@ Whisper "ask them if they have a van" and it asks. Both of you still say yes to 
 ## Our own model
 
 We trained a small open model, Qwen3-0.6B, to do the language work of a call. It runs inside the
-server on an ordinary processor and has four jobs. It understands your brief, understands your
-whispers, picks each tactic and words each line. Our written rules and lines take over if it fails.
+server on an ordinary processor. It understands your brief, your whispers and the other person, finds the fact that
+answers a question, picks each tactic and words each line. Our written rules and lines take over if it fails.
 
 **It keeps what you tell your agent private.** Your limit and your whispers are read by a model in our
 own server and never go to an outside AI company. On a phone call, Twilio and its speech recognition
 provider still hear the audio, as they do on any Twilio call. In the browser, Chrome's speech button
 uses Google's service, and typing avoids it.
 
-We kept back 77 briefs and whispers and scored the finished model on them once.
+We kept two sets of cases out of our work and scored the finished model on them once. One has 77 briefs and
+whispers. The other has 40 things people say when they haggle with the agent themselves.
 
 | | Our model | Written rules alone |
 | --- | --- | --- |
-| Understood correctly | 89.6% | 50.6% |
-| Missed, so nothing changed | 9.1% | 24.7% |
-| Misunderstood | 1.3% | 24.7% |
-| Misunderstood and acted without asking first | 0 of 77 | 19 of 77 |
+| Briefs and whispers understood | 90.9% | 55.8% |
+| Misunderstood and acted without asking first | 0 of 77 | 15 of 77 |
+| People haggling for themselves, understood | 82.5% | 50.0% |
+| Misunderstood and acted without asking first | 3 of 40 | 4 of 40 |
 
-When the model is unsure, the agent asks before it acts. We wrote these cases ourselves, so expect
-lower scores with real callers. On 95 other phrases kept out of training, it got 78%. In a sample of 115 lines from simulated haggles, 114 were the model's own and one was a
-written backup.
+A misheard sentence can't close a deal by itself. Both people hear the final terms and say yes to them, unless one
+chose hands-off mode, which never goes past their limit.
+Phone lines make this harder. On a practice exam that a speech recognizer heard over a noisy, simulated phone
+line, the model got 84% right, against 91% for the same sentences typed. We wrote all of these cases ourselves, so
+expect lower scores with real callers. In a sample of 106 lines from simulated haggles, the model wrote every one.
 
 [model/README.md](model/README.md) covers the training, from self-play to agents that debate how each
 line should sound.

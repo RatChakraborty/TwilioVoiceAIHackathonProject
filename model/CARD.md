@@ -11,11 +11,12 @@ tags: [gguf, negotiation, voice-agent]
 # Hagglebot 0.6B
 
 The small language model inside [Hagglebot](https://github.com/RatChakraborty/TwilioVoiceAIHackathonProject),
-where two people's agents haggle over a live phone call. It runs on an ordinary processor in about 1 GB
+where an agent haggles for a person over a live phone call, with another agent or with a person. It runs on an ordinary processor in about 1 GB
 of memory.
 
-It has four narrow jobs. It understands what a person tells their agent before the call, understands
-private remarks during it, picks a tactic by name from a menu that code has priced, and words the line
+It has six narrow jobs. It understands what a person tells their agent before the call, their
+private remarks during it, and what the other person says when they have no agent. It finds which known fact answers a
+question, picks a tactic by name from a menu that code has priced, and words the line
 with `PRICE` where the amount goes. Code sets every number and checks every answer, so don't use this
 model for haggling without those checks. It isn't a general chat model.
 
@@ -34,13 +35,17 @@ The prompt format is in `backend/hagglebot/shorthand.py`, `strategy.py` and `spe
 
 | | This model | Written rules alone |
 | --- | --- | --- |
-| Practice exam, 207 cases, right | 89.4% | 50.2% |
-| Practice exam, wrong without asking first | 4.8% | 29.0% |
-| Final exam, 77 cases, right | 89.6% | 50.6% |
-| Final exam, wrong without asking first | 0 of 77 | 19 of 77 |
-| Phrases kept out of training, 95, right | 77.9% | not run |
+| Practice exam, 207 cases, right | 91.3% | 54.6% |
+| Practice exam, wrong without asking first | 2.4% | 24.2% |
+| The same, heard over a simulated phone line, right | 84.1% | 49.8% |
+| The same, wrong without asking first | 5.3% | 25.1% |
+| Final exam, 77 cases, right | 90.9% | 55.8% |
+| Final exam, wrong without asking first | 0 of 77 | 15 of 77 |
+| Final exam for people without an agent, 40 cases, right | 82.5% | 50.0% |
+| The same, wrong without asking first | 3 of 40 | 4 of 40 |
+| Phrases kept out of the first training, 95, right | 80.0% | not run |
 
-The final exam was scored once, on the finished model. We wrote the training data and the exams, so
+The final exams were scored once on this version. The 77 cases were also scored once on the version before it. We wrote the training data and the exams, so
 expect lower scores with real callers. Hints are the weakest area, such as "my neighbor has a flatbed he
 never uses".
 
@@ -49,7 +54,9 @@ never uses".
 This is [Qwen3-0.6B](https://huggingface.co/Qwen/Qwen3-0.6B) by the Qwen team (Apache 2.0), changed by
 further training of its upper 14 layers. The examples come from our own phrase bank, self-play between
 two agents, and lines that agents running on Qwen3-4B (Apache 2.0) wrote and debated. No real calls or
-personal data were used. The weights are the average of two training runs, stored in 8-bit form.
+personal data were used. A last course used 5,787 examples
+that synthetic voices read out over a simulated phone line and a speech recognizer wrote down again. It started from the average
+of two earlier training runs. The weights are stored in 8-bit form.
 [The pipeline](https://github.com/RatChakraborty/TwilioVoiceAIHackathonProject/tree/hagglebot/model) is
 public.
 
