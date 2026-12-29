@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from .domain import Listing, Mandate, Role, Style, Terms, describe_package, dollars, other
 from .engine import Directive, step_size
+from .guard import INVENTED, PRIVATE
 from .listen import Heard, Listener, OptionWish
 from .table import Table, TableError
 
@@ -312,7 +313,9 @@ class Coach:
             return Reply("You want me to walk away from this?", resume=False)
 
         done: list[str] = []
-        directive = Directive(remark=heard.remark, hold=heard.hold)
+        # A remark is stored with the move, where the other side can read it, so check it here.
+        unsafe = bool(PRIVATE.search(heard.remark) or INVENTED.search(heard.remark))
+        directive = Directive(remark="" if unsafe else heard.remark, hold=heard.hold)
         try:
             if note := self._update_mandate(heard, directive):
                 done.append(note)
@@ -357,7 +360,9 @@ class Coach:
                 if self._loosens(needed):
                     return self._ask_limit(needed, directive)
                 done.append(f"Okay, I'll say {dollars(price)}.")
-        if heard.remark:
+        if unsafe:
+            done.append("I can't pass that on. It hints at your limit or at other offers.")
+        elif heard.remark:
             done.append("I'll pass that on.")
         if directive != Directive():
             self.table.instruct(self.role, directive)

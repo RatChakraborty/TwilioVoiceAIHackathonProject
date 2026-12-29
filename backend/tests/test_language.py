@@ -249,6 +249,26 @@ async def test_limit_cannot_pass_the_card_hold():
     assert "card hold" in reply.text and table.mandates["buyer"].limit_minor == 23_000
 
 
+@pytest.mark.parametrize(
+    "said", ["tell them I'm at my limit", "tell them another buyer is coming tomorrow"]
+)
+async def test_a_remark_the_guard_blocks_never_reaches_the_other_side(said):
+    table = running_table()
+    reply = await Coach(table, "buyer", Listener(offline())).hear(said)
+    assert "can't pass that on" in reply.text
+    table.commit(table.plan())
+    assert table.history[-1].remark == ""
+    assert "their limit" not in str(table.view("seller")) + str(table.view("public"))
+
+
+async def test_a_safe_remark_is_passed_on():
+    table = running_table()
+    reply = await Coach(table, "buyer", Listener(offline())).hear("tell them I have a truck")
+    assert "pass that on" in reply.text
+    table.commit(table.plan())
+    assert table.history[-1].remark == "My client has a truck"
+
+
 async def test_new_option_reaches_the_table():
     table = running_table()
     reply = await Coach(table, "buyer", Listener(offline())).hear("I could get it tonight")
