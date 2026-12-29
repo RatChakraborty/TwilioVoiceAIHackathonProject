@@ -86,7 +86,8 @@ export function OfferChart({ view }: { view: View }) {
         <svg
           width={width}
           height={HEIGHT}
-          role="img"
+          role="application"
+          aria-roledescription="chart"
           tabIndex={0}
           aria-label={`${offers.length} offers. Use the arrow keys to read each one.`}
           onPointerMove={point}
@@ -171,9 +172,14 @@ export function OfferChart({ view }: { view: View }) {
             </g>
           )}
         </svg>
+        <p className="unseen" role="status">
+          {shown &&
+            `Turn ${shown.turn}, ${NAMES[shown.role]}, ${dollars(shown.price)}. ${words(shown.move.terms?.options ?? {})}`}
+        </p>
         {shown && (
           <div
             className="tip"
+            aria-hidden="true"
             style={{
               left: Math.min(Math.max(x(shown.turn), 100), width - 100),
               top: y(shown.price) > 130 ? y(shown.price) - 96 : y(shown.price) + 18,

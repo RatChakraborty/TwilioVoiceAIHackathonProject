@@ -48,7 +48,7 @@ export function MarketPage({ config }: { config: Config }) {
         <span>Email for your receipt (optional)</span>
         <input name="email" type="email" autoComplete="email" />
       </label>
-      {problem && <p className="problem">{problem}</p>}
+      {problem && <p className="problem" role="alert">{problem}</p>}
       <button type="submit" disabled={busy}>
         Haggle with all three
       </button>
@@ -104,7 +104,7 @@ function Race({ market, onAgain }: { market: Market; onAgain: () => void }) {
             </button>
           )}
         </div>
-        {problem && <p className="problem">{problem}</p>}
+        {problem && <p className="problem" role="alert">{problem}</p>}
       </header>
       <div className="stalls">
         {market.sellers.map((seller) => {

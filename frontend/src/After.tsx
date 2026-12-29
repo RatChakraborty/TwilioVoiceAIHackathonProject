@@ -201,7 +201,7 @@ export function Finish({ view, token, config, onDone }: Props) {
         </>
       )}
       {!buying && paid && handoff.state !== "REFUNDED" && payout}
-      {problem && <p className="problem">{problem}</p>}
+      {problem && <p className="problem" role="alert">{problem}</p>}
     </section>
   );
 }
