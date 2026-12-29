@@ -189,6 +189,8 @@ class Coach:
         # The size of the card hold. A buyer's limit can never be raised past it.
         self.cap = cap_minor
         self.pending: tuple[str, int | None, Directive | None] | None = None
+        # What we think they meant, while we ask whether that is right.
+        self.guess: Heard | None = None
         self.asked = ""
 
     @property
@@ -201,7 +203,7 @@ class Coach:
         heard = await self.listener.hear(
             text, self.table.listing, self.role, "confirm" if self.pending else None, self.asked
         )
-        bare = heard == Heard(answer=heard.answer)
+        bare = heard.bare
         if self.pending and early and bare:
             return Reply(self.asked, resume=False)
         if self.pending and (early or (heard.answer == "no" and not bare)):
@@ -209,19 +211,68 @@ class Coach:
             self.pending = None
         if self.pending:
             if heard.answer:
-                return self._settle(heard.answer == "yes")
+                reply = self._settle(heard.answer == "yes")
+                self.asked = "" if reply.resume else reply.text
+                return reply
             if heard.empty:
                 return Reply(f"Sorry, yes or no? {self.asked}", resume=False)
             self.pending = None
-        reply = self._act(heard)
+        reply = self._check(heard) or self._act(heard)
         self.asked = "" if reply.resume else reply.text
         return reply
+
+    def _check(self, heard: Heard) -> Reply | None:
+        """Ask first if the model hesitated. Walking away or a looser limit is always asked about,
+        and repeating the offers does no harm."""
+        if heard.sure or heard.bare or heard.walk:
+            return None
+        looser = heard.limit_minor is not None and self._loosens(heard.limit_minor)
+        only_limit = heard == Heard(limit_minor=heard.limit_minor, sure=False)
+        if heard == Heard(repeat=True, sure=False) or (looser and only_limit):
+            return None
+        self.pending = ("guess", None, None)
+        self.guess = heard.model_copy(update={"sure": True})
+        return Reply(f"Do you want me to {self._in_words(heard)}?", resume=False)
+
+    def _in_words(self, heard: Heard) -> str:
+        parts = []
+        if heard.accept:
+            parts.append("take their offer")
+        if heard.limit_minor is not None:
+            parts.append(f"set your limit to {dollars(heard.limit_minor)}")
+        if heard.counter_minor is not None:
+            parts.append(f"say {dollars(heard.counter_minor)}")
+        if heard.hold:
+            parts.append("hold firm")
+        if heard.nudge:
+            way = "meet them in the middle" if heard.nudge == "middle" else f"go {heard.nudge}"
+            parts.append(way)
+        if heard.style:
+            parts.append(f"be {STYLE_TEXT[heard.style]}")
+        if heard.hands_off is not None:
+            parts.append(f"close {'without' if heard.hands_off else 'only after'} asking you")
+        for wish in heard.wishes:
+            options = self.table.listing.issue(wish.issue).options
+            rest = [o for o in options if o.id != wish.option]
+            if wish.acceptable or len(rest) == 1:
+                # Ruling out one of two is clearer as asking for the other.
+                option = (
+                    rest[0] if not wish.acceptable else next(o for o in options if o not in rest)
+                )
+                parts.append(f"ask for {option.phrase}")
+            else:
+                parts.append(f"avoid {next(o for o in options if o not in rest).phrase}")
+        if heard.remark:
+            parts.append("pass that on")
+        return join(list(dict.fromkeys(parts)), "and") or "tell you where we are"
 
     def _settle(self, yes: bool) -> Reply:
         kind, limit, directive = self.pending
         self.pending = None
         if not yes:
             return Reply("Okay, no change.")
+        if kind == "guess":
+            return self._act(self.guess)
         if kind == "walk":
             self.table.instruct(self.role, Directive(walk=True))
             return Reply("Okay, I'll end it politely.")
@@ -251,7 +302,7 @@ class Coach:
         return limit > current if self.role == "buyer" else limit < current
 
     def _act(self, heard: Heard) -> Reply:
-        if heard.empty or heard == Heard(answer=heard.answer):
+        if heard.bare:
             return Reply(
                 "I didn't catch an instruction. You can say hold firm, take it, "
                 "or offer a different amount."

@@ -12,9 +12,25 @@ import time
 
 from .domain import Listing, Role
 from .listen import Heard
-from .shorthand import prompt, read
+from .shorthand import grammar, prompt, read
 
 log = logging.getLogger(__name__)
+# Below this the agent asks what was meant. On our practice exam most wrong actions fell below it and
+# few right answers did.
+SURE = 0.85
+
+
+def watch(chances: list[float]):
+    """Notes how likely the model's first choice was at each step, and changes nothing."""
+
+    def look(_, scores):
+        import numpy
+
+        shares = numpy.exp(scores - scores.max())
+        chances.append(float(1 / shares.sum()))
+        return scores
+
+    return look
 
 
 class LocalModel:
@@ -50,39 +66,70 @@ class LocalModel:
             log.error("local whisper model did not load: %s", type(error).__name__)
 
     def _write(
-        self, question: str, give_up_at: float | None, longest: int = 32, heat: float = 0
-    ) -> str:
+        self,
+        question: str,
+        give_up_at: float | None,
+        longest: int = 32,
+        heat: float = 0,
+        rules: str = "",
+    ) -> tuple[str, float]:
+        """The reply, and how sure the model was of its least certain word."""
+        chances = [1.0]
         with self.busy:
             if give_up_at and time.monotonic() > give_up_at:
-                return ""  # The caller stopped waiting while someone else was served.
+                return "", 0.0  # The caller stopped waiting while someone else was served.
+            limits = {}
+            if rules:
+                limits = {"grammar": self._grammar(rules), "logits_processor": [watch(chances)]}
             reply = self.engine.create_completion(
-                question, max_tokens=longest, temperature=heat, top_p=0.9, stop=["<|im_end|>", "\n"]
+                question,
+                max_tokens=longest,
+                temperature=heat,
+                top_p=0.9,
+                stop=["<|im_end|>", "\n"],
+                **limits,
             )
-        return reply["choices"][0]["text"].strip()
+        return reply["choices"][0]["text"].strip(), min(chances)
 
-    async def _ask(self, question: str, longest: int = 32, heat: float = 0) -> str:
-        """The reply, or an empty string if it failed or took too long."""
+    @staticmethod
+    def _grammar(rules: str):
+        from llama_cpp import LlamaGrammar
+
+        return LlamaGrammar.from_string(rules, verbose=False)
+
+    async def _ask(
+        self, question: str, longest: int = 32, heat: float = 0, rules: str = ""
+    ) -> tuple[str, float]:
+        """The reply and how sure it is, or an empty string if it failed or took too long."""
         give_up_at = time.monotonic() + self.timeout
         try:
             return await asyncio.wait_for(
-                asyncio.to_thread(self._write, question, give_up_at, longest, heat), self.timeout
+                asyncio.to_thread(self._write, question, give_up_at, longest, heat, rules),
+                self.timeout,
             )
         except Exception as error:  # noqa: BLE001
             # Never log the question. It can hold a private limit.
             log.warning("local model gave no answer: %s", type(error).__name__)
-            return ""
+            return "", 0.0
 
     async def say(self, question: str, heat: float) -> str:
-        return await self._ask(question, longest=70, heat=heat)
+        return (await self._ask(question, longest=70, heat=heat))[0]
 
     async def pick(self, question: str, names: list[str]) -> str:
         """One of `names`. Anything else falls back to the first."""
-        reply = await self._ask(question, longest=4)
+        reply, _ = await self._ask(question, longest=4)
         return reply if reply in names else names[0]
 
     async def hear(
         self, text: str, listing: Listing, role: Role, asked: str
     ) -> tuple[Heard, bool] | None:
         """What they meant and whether to pass a message on. None if there was no usable answer."""
-        code = await self._ask(prompt(text[:300], listing, role, asked), longest=40)
-        return read(code, text, listing) if code else None
+        text = text[:300]
+        code, sureness = await self._ask(
+            prompt(text, listing, role, asked), longest=40, rules=grammar(text, listing)
+        )
+        if not code:
+            return None
+        heard, tell = read(code, text, listing)
+        heard.sure = sureness >= SURE
+        return heard, tell

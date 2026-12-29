@@ -44,10 +44,17 @@ class Heard(BaseModel):
     repeat: bool = False
     remark: str = Field(default="", max_length=240)
     question: str = Field(default="", max_length=240)
+    # False when the local model hesitated, so the agent should ask before acting.
+    sure: bool = True
 
     @property
     def empty(self) -> bool:
-        return self == Heard()
+        return self.bare and self.answer is None
+
+    @property
+    def bare(self) -> bool:
+        """Nothing but a yes, a no or silence."""
+        return self == Heard(answer=self.answer, sure=self.sure)
 
 
 SYSTEM = """You convert one sentence that a person said privately to their own haggling agent into
@@ -310,7 +317,12 @@ class Listener:
             topics = {None: "nothing", "confirm": "yes or no", "limit": "limit", "style": "style"}
             about = topics.get(focus) or listing.issue(focus).label
             found = await self.local.hear(text, listing, role, about)
-            return self._merge(*found, rules, text) if found else rules
+            if not found:
+                return rules
+            heard = self._merge(*found, rules, text)
+            if focus == "confirm" and not heard.sure:
+                heard.answer = None  # A doubtful yes or no is asked again.
+            return heard
         if not self.model.ready:
             return rules
         payload = {

@@ -61,6 +61,23 @@ def write(fields: dict) -> str:
     return " ".join(parts) or "none"
 
 
+def grammar(text: str, listing: Listing) -> str:
+    """Every code that makes sense for this sentence, in the notation that llama.cpp uses.
+
+    The model can't write an amount that nobody said or an option that isn't there.
+    """
+    spoken = list(dict.fromkeys(money_text(m) for m in amounts(text)))
+    letters = LETTERS[: sum(len(i.options) for i in listing.issues)]
+    parts = [f'"{flag}"' for flag in FLAGS]
+    parts += [f'"{name}={value}"' for name, values in CHOICES.items() for value in values]
+    if spoken:
+        parts += [f'"{name}=" amount' for name in ("limit", "counter", "worth")]
+    if letters:
+        parts += [f'"{name}=" [{letters}]+' for name in ("want", "refuse", "prefer")]
+    rules = f'root ::= "none" | part (" " part)*\npart ::= {" | ".join(parts)}\n'
+    return rules + ("amount ::= " + " | ".join(f'"{s}"' for s in spoken) if spoken else "")
+
+
 def read(code: str, text: str, listing: Listing) -> tuple[Heard, bool]:
     """Turn the code back into fields, keeping only what checks out. The flag is `tell`.
 

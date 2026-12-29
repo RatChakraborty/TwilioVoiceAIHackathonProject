@@ -2,7 +2,8 @@
 
 Runs the written rules on their own, then with each language model that is set up. A miss means
 the agent asks again or does nothing. A wrong action is worse, because it does something nobody asked
-for, so the two are counted apart.
+for, so the two are counted apart. When the local model hesitates, the agent asks "Do you want me to...?"
+before it acts, so a wrong guess there does no damage.
 """
 
 import argparse
@@ -103,25 +104,29 @@ async def sit(listener: Listener | None, cases: list[Case] = CASES, at_once: int
             else:
                 heard = by_rule(case.text, listing, case.role, case.focus)
             found = actions(heard, case.focus)
-            return case, found, judge(case, found), time.monotonic() - began
+            asks = bool(found) and case.focus is None and not heard.sure and not heard.walk
+            return case, found, judge(case, found), time.monotonic() - began, asks
 
     results = await asyncio.gather(*(one(c) for c in cases))
-    total = Counter(verdict for _, _, verdict, _ in results)
+    total = Counter(verdict for _, _, verdict, *_ in results)
     groups: dict[str, Counter] = defaultdict(Counter)
-    for case, _, verdict, _ in results:
+    for case, _, verdict, *_ in results:
         groups[case.group][verdict] += 1
-    times = sorted(t for *_, t in results)
+    times = sorted(t for *_, t, _ in results)
+    unasked = sum(verdict == "wrong" and not asks for _, _, verdict, _, asks in results)
     return {
         "cases": len(results),
         "right": round(total["right"] / len(results), 3),
         "missed": round(total["missed"] / len(results), 3),
         "wrong_action": round(total["wrong"] / len(results), 3),
+        "asked_first": round(sum(asks for *_, asks in results) / len(results), 3),
+        "wrong_without_asking": round(unasked / len(results), 3),
         "seconds_typical": round(times[len(times) // 2], 2),
         "seconds_slowest_tenth": round(times[int(len(times) * 0.9)], 2),
         "groups": {g: f"{c['right']}/{sum(c.values())}" for g, c in groups.items()},
         "failures": [
-            f"{verdict}: {case.text!r} wanted {case.expect} got {found}"
-            for case, found, verdict, _ in results
+            f"{verdict}{' but asked' if asks else ''}: {case.text!r} wanted {case.expect} got {found}"
+            for case, found, verdict, _, asks in results
             if verdict != "right"
         ],
     }

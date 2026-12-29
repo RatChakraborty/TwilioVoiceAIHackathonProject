@@ -12,6 +12,7 @@ from hagglebot.guard import check_move, check_options, check_speech
 from hagglebot.llm import Model
 from hagglebot.local_model import LocalModel
 from hagglebot.samples import couch
+from hagglebot.shorthand import grammar
 from hagglebot.speech import Speaker, check_line, fill, fresh, local_prompt
 from hagglebot.strategy import Strategist, learn, prompt, shared_options
 from hagglebot.table import Table
@@ -171,3 +172,45 @@ def test_a_remark_is_not_repeated_on_one_call():
     earlier = ["I appreciate the choice. How about $240?"]
     assert fresh("I appreciate the choice. Meet us at $210.", earlier) == "Meet us at $210."
     assert fresh("How about $240?", earlier) == "How about $240?"
+
+
+def coach(*replies, sure=1.0):
+    from hagglebot.advisor import Coach
+    from hagglebot.listen import Listener
+
+    model = local()
+    replies = list(replies)
+    model._write = lambda *_: (replies.pop(0), sure if len(replies) else 1.0)
+    haggle = table()
+    haggle.commit(haggle.plan())
+    haggle.commit(haggle.plan())
+    offline = Model(Settings(llm_base_url="", llm_api_key="", llm_model=""))
+    return haggle, Coach(haggle, "buyer", Listener(offline, model))
+
+
+async def test_the_agent_asks_when_the_model_hesitates():
+    haggle, advisor = coach("hold", "answer=yes", sure=0.4)
+    question = await advisor.hear("well that is something")
+    assert question.text == "Do you want me to hold firm?" and not question.resume
+    assert not haggle.directives
+    assert (await advisor.hear("yes")).text == "Holding firm."
+    assert haggle.directives["buyer"].hold
+
+
+async def test_a_wrong_guess_changes_nothing():
+    haggle, advisor = coach("style=tough", "answer=no", sure=0.4)
+    before = haggle.mandates["buyer"]
+    assert (await advisor.hear("they can bring some muscle")).text == "Do you want me to be tough?"
+    assert (await advisor.hear("no")).text == "Okay, no change."
+    assert haggle.mandates["buyer"] == before
+
+
+async def test_a_sure_model_is_not_questioned():
+    _, advisor = coach("style=tough", "none")
+    assert (await advisor.hear("no more mister nice guy")).resume
+
+
+def test_the_grammar_only_holds_what_was_said_and_what_is_on_offer():
+    rules = grammar("offer two hundred", LISTING)
+    assert '"200"' in rules and "[abcd]+" in rules
+    assert "amount" not in grammar("hold firm", LISTING)
