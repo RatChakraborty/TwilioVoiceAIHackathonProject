@@ -10,6 +10,7 @@ import json
 import logging
 import random
 from collections import Counter
+from dataclasses import replace
 
 from .config import Settings
 from .domain import Mandate, Role, other
@@ -35,6 +36,8 @@ QUICK = Timing(
     approval_seconds=0.4,
     rejoin_seconds=0.25,
 )
+# The model needs real time to answer, so people wait longer for it before the call is given up.
+PATIENT = replace(QUICK, grace_seconds=5, answer_seconds=3, approval_seconds=20, rejoin_seconds=3)
 WHISPERS = [
     "hold firm",
     "go a bit lower",
@@ -182,7 +185,7 @@ async def rehearse(
         Listener(model, local),
         Speaker(model, local),
         strategist=Strategist(local),
-        timing=QUICK,
+        timing=PATIENT if local else QUICK,
         cap_minor=26_000,
     )
     callers = {r: Caller(r, random.Random(f"{seed}{r}"), chaos) for r in ("buyer", "seller")}
@@ -210,7 +213,8 @@ async def rehearse(
     return table.status, problems, room.quality.summary()
 
 
-async def many(calls: int, seed: int = 0, at_once: int = 25, use_model: bool = False) -> dict:
+async def many(calls: int, seed: int = 0, chaos: float = 1.0, use_model: bool = False) -> dict:
+    at_once = 25
     local = None
     if use_model:
         settings = Settings()
@@ -224,7 +228,7 @@ async def many(calls: int, seed: int = 0, at_once: int = 25, use_model: bool = F
 
     async def one(index: int):
         async with gate:
-            return index, await rehearse(seed + index, local=local)
+            return index, await rehearse(seed + index, chaos, local)
 
     results = await asyncio.gather(*(one(i) for i in range(calls)))
     problems = {seed + i: found for i, (_, found, _) in results if found}
@@ -241,6 +245,9 @@ if __name__ == "__main__":
     parser.add_argument("--calls", type=int, default=300)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--model", action="store_true", help="let the trained model play too")
+    parser.add_argument(
+        "--chaos", type=float, default=1.0, help="0 is calm callers, 1 is dreadful ones"
+    )
     args = parser.parse_args()
     logging.disable(logging.WARNING)
-    print(json.dumps(asyncio.run(many(args.calls, args.seed, use_model=args.model)), indent=2))
+    print(json.dumps(asyncio.run(many(args.calls, args.seed, args.chaos, args.model)), indent=2))

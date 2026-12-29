@@ -4,7 +4,7 @@ This guide takes you from a fresh laptop to a tested, hosted Hagglebot that judg
 through it in order. Each step says what to do, what you should see, and what to do if you don't.
 
 The code runs and its automated tests pass, but only with simulated phones and stand-ins for Stripe
-and SendGrid. **No real phone call, card payment, email or language model has been tried yet.** That
+and SendGrid. **No real phone call, card payment or email has been tried yet.** That
 is your job.
 
 **What you need:** a laptop, Chrome, a payment card for Twilio, two phones, and a second person for

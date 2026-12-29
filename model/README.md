@@ -20,7 +20,7 @@ over.
 ./pipeline.sh /path/to/work
 ```
 
-It takes about five hours on four processor cores with 15 GB of memory, without a graphics card.
+It takes about eight hours on four processor cores with 15 GB of memory, without a graphics card.
 
 1. **Listening** (`make_data.py`, `more_words.py`) builds 34,000 briefs and whispers with the right answer
    for each. One in five of the phrases in `more_words.py` is kept out, to test on unseen wording.
@@ -33,7 +33,26 @@ It takes about five hours on four processor cores with 15 GB of memory, without 
 5. **Training** (`mix.py`, `train.py`) teaches listening first and then all four jobs together.
    It saves its progress as it goes. If it stops, run the same command again and it carries on. Allow
    about 11 GB of memory.
-6. **Scoring** uses `python -m hagglebot.exam` for listening and `check.py` for lines and tactics.
+6. **Averaging** (`blend.py`) takes the mean of two trained models. The final model averages one trained
+   on the first set of lines and one trained on the larger set with the extra phrases.
+7. **Scoring** uses `python -m hagglebot.exam` for listening and `check.py` for lines and tactics.
+
+## Results
+
+| | Written rules | First model | Second model | Average (final) |
+| --- | --- | --- | --- | --- |
+| Practice exam, 207 cases, right | 50.2% | 87.9% | 87.4% | 89.4% |
+| Practice exam, wrong without asking | 29.0% | 3.9% | 5.8% | 4.8% |
+| Phrases kept out of training, 95, right | not run | 77.9% | 76.8% | 77.9% |
+| Tactics that match self-play, 150 | 59.3% (always steady) | 81.3% | 84.7% | 81.3% |
+| Final exam, 77 cases, right | 50.6% | not run | not run | 89.6% |
+| Final exam, wrong without asking | 24.7% | not run | not run | 0% |
+
+The three models are too close for the practice exam to separate them. We chose the average because it
+had the best practice score and spoke well. The second model repeated itself about an item's flaws.
+
+A model that also learned from the public conversations below scored 88.9% on the practice exam and
+77.9% on the unseen phrases, which is no real gain, so the final model doesn't use them.
 
 ## Public data
 
@@ -51,6 +70,8 @@ is worth.
   rules. They don't predict accuracy with real callers.
 - The 207-case exam guided our choices along the way. The 77 cases behind `--final` do not, and are
   scored once, on the finished model.
+- The debate let through a few dozen lines that describe a condition the listing never mentions. The
+  server's speech check now stops such lines.
 - The phrase bank and the debate share a style, and the model picks that style up. `check.py --trained`
   shows how many openings are its own.
 - We also had the larger model reword the instructions. It misjudged too many of its own sentences, so

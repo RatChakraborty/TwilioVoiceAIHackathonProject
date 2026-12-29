@@ -26,7 +26,7 @@ Open http://localhost:8000, pick the couch, brief your agent and press **Pick up
 phone sends the server the same messages as a real Twilio call. Chrome has the best speech support,
 and you can always type instead.
 
-To use real calls, a language model, Stripe or email, copy `.env.example` to `.env`, fill in what you
+To use real calls, our trained model, Stripe or email, copy `.env.example` to `.env`, fill in what you
 have, and add `--env-file ../.env` to the second command. [docs/setup.md](docs/setup.md) covers each
 account, and [docs/testing.md](docs/testing.md) is the step-by-step live test plan.
 
@@ -47,12 +47,39 @@ account, and [docs/testing.md](docs/testing.md) is the step-by-step live test pl
 - **Practice alone.** Call in, say "practice" and haggle against a simulated seller.
 - **One email with the whole deal**, then a short one when it is handed over or refunded.
 
+## Our own model
+
+We trained a small open model, Qwen3-0.6B, to do the language work of a call. It runs inside the
+server on an ordinary processor and has four jobs. It understands your brief, understands your
+whispers, picks each tactic and words each line. Our written rules and lines take over if it fails.
+
+**It keeps what you tell your agent private.** Your limit and your whispers are read by a model in our
+own server and never go to an outside AI company. On a phone call, Twilio and its speech recognition
+provider still hear the audio, as they do on any Twilio call. In the browser, Chrome's speech button
+uses Google's service, and typing avoids it.
+
+We kept back 77 briefs and whispers and scored the finished model on them once.
+
+| | Our model | Written rules alone |
+| --- | --- | --- |
+| Understood correctly | 89.6% | 50.6% |
+| Missed, so nothing changed | 9.1% | 24.7% |
+| Misunderstood | 1.3% | 24.7% |
+| Misunderstood and acted without asking first | 0 of 77 | 19 of 77 |
+
+When the model is unsure, the agent asks before it acts. We wrote these cases ourselves, so expect
+lower scores with real callers. On 95 other phrases kept out of training, it got 78%. In a sample of 115 lines from simulated haggles, 114 were the model's own and one was a
+written backup.
+
+[model/README.md](model/README.md) covers the training, from self-play to agents that debate how each
+line should sound.
+
 ## Why you can trust the agent
 
-The language model never decides a number. A deterministic engine picks each offer, a guard checks
-it against that person's limits, and only then does the model put it into words. The model is never
-told a private limit, so it cannot reveal one. Its sentence is checked as well: an amount that isn't
-in the move, or a mention of a rival buyer or a budget, gets the line replaced by a plain one.
+The model never decides a number. Code prices every tactic before the model chooses one, and a guard
+checks the move against that person's limits. When the model picks a tactic or words a line, it isn't
+told the private limit, so it cannot reveal it. Its sentence is checked as well. A wrong amount, a rival
+buyer, a budget or a defect that isn't in the listing gets the line replaced.
 
 [docs/architecture.md](docs/architecture.md) explains how this works and what it does not cover.
 
@@ -78,7 +105,7 @@ people.
 `python -m hagglebot.rehearse --calls 300` puts simulated people on both phones who interrupt, mumble,
 change their minds, hang up and call back. It checks every call for a crossed limit, a private reply
 heard on the wrong phone, a deal without two yeses, or a call that never ends. The test suite runs
-120 of these calls every time.
+120 of these calls every time. Add `--model` to rehearse with the trained model.
 
 ## Limits today
 

@@ -122,7 +122,8 @@ finished and how long the writing and whispers took. It holds no words or prices
 - Anyone holding a person's private link can act for that person.
 - The server's operator can read the limits in its database.
 - An opponent can learn something from a pattern of offers, as in any haggle.
-- The speech check uses rules. It catches amounts, budget talk and rival buyers, but a model could
+- The speech check uses rules. It catches amounts, budget talk, rival buyers and
+  made-up defects, but a model could
   still phrase something misleading that no rule covers.
 
 ## Working with PACT
