@@ -5,6 +5,7 @@ privately and passes on what they say. An agent never guesses, and it says so wh
 """
 
 import re
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from .domain import Listing, Mandate, Role
@@ -31,6 +32,7 @@ ALIKE = [
     "cash pay paid card transfer check",
     "pick collect van truck soon tonight come",
 ]
+SENTENCES = re.compile(r"(?<=[.!?])\s+")
 GROUPS = [{w[:5].rstrip("s") for w in row.split()} for row in ALIKE]
 DUNNO = re.compile(
     r"\b(?:don't know|not sure|no idea|dunno|skip (?:it|that)|don't (?:answer|say|tell)|rather not|none of their|"
@@ -52,7 +54,8 @@ def topics(text: str) -> set[int]:
 
 def known(listing: Listing, mandate: Mandate, learned: list[str]) -> list[str]:
     """Everything this agent may say about the deal, without repeats."""
-    said = [s.strip() for s in re.split(r"(?<=[.!?])\s+", listing.description) if s.strip()]
+    listing = discreet(listing, mandate.keep)
+    said = [s.strip() for s in SENTENCES.split(listing.description) if s.strip()]
     found: list[str] = []
     for fact in [*learned, *mandate.say, *listing.facts, *said]:
         if not problem(fact, mandate.limit_minor) and not any(shared(fact, f) > 0.8 for f in found):
@@ -70,8 +73,21 @@ def by_words(question: str, facts: list[str], enough: int = 1) -> int | None:
 
 def private(question: str, mandate: Mandate) -> bool:
     """True if a true answer would touch something the person asked their agent to keep quiet."""
-    about = topics(question)
-    return any(about & topics(k) or shared(question, k) >= 0.5 for k in mandate.keep)
+    return touches(question, mandate.keep)
+
+
+def touches(text: str, keep: Sequence[str]) -> bool:
+    about = topics(text)
+    return any(about & topics(k) or shared(text, k) >= 0.5 for k in keep)
+
+
+def discreet(listing: Listing, keep: Sequence[str]) -> Listing:
+    """The listing without what this side would rather not bring up, though anyone can read it there."""
+    if not keep:
+        return listing
+    about = [s for s in SENTENCES.split(listing.description) if s and not touches(s, keep)]
+    facts = [f for f in listing.facts if not touches(f, keep)]
+    return listing.model_copy(update={"description": " ".join(about), "facts": facts})
 
 
 async def look_up(

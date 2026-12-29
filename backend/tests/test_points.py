@@ -4,16 +4,18 @@ import pytest
 from test_room import model
 
 from hagglebot.advisor import Briefing
+from hagglebot.answers import discreet, known, private
 from hagglebot.domain import Move, Terms
 from hagglebot.engine import Agent
 from hagglebot.listen import Listener
 from hagglebot.points import MOST, carried, listen, merge, next_point, problem, to_client
 from hagglebot.rehearse import rehearse
 from hagglebot.samples import couch
-from hagglebot.speech import Speaker, weave
+from hagglebot.speech import Speaker, local_prompt, weave
 from hagglebot.table import Table
 
 LISTING, SELLER = couch()
+OPENING = Terms(price_minor=25_000, options={"pickup": "saturday", "handoff": "collect"})
 
 
 @pytest.mark.parametrize(
@@ -147,3 +149,40 @@ async def test_a_rehearsal_with_a_person_who_talks_keeps_every_promise():
     for seed in range(40):
         _, problems, _ = await rehearse(seed, direct=True)
         assert not problems, (seed, problems)
+
+
+def test_an_agent_does_not_bring_up_what_it_keeps_quiet_even_if_it_is_in_the_listing():
+    move = Move(role="seller", action="offer", terms=OPENING)
+    assert "moving" not in local_prompt(LISTING, move, "friendly", [], ""), "a hurry helps nobody"
+    seller = SELLER.model_copy(update={"keep": ["There is a stain under the left cushion"]})
+    assert not any("stain" in fact for fact in known(LISTING, seller, []))
+    assert "stain" not in " ".join(discreet(LISTING, seller.keep).facts)
+    assert private("Does it have any stains?", seller)
+
+
+class Blurts:
+    """A model that says whatever it likes."""
+
+    ready = True
+
+    def __init__(self, *lines):
+        self.lines = list(lines)
+
+    async def say(self, question, heat):
+        return self.lines.pop(0) if self.lines else ""
+
+
+@pytest.mark.parametrize(
+    "blurted",
+    [
+        "The seller is moving on Sunday, you know. We're asking PRICE with pickup on Saturday and no delivery.",
+        "That's a stretch for a desk. We're asking PRICE with pickup on Saturday and no delivery.",
+    ],
+)
+async def test_a_line_that_gives_a_secret_away_or_names_another_item_is_written_again(blurted):
+    good = "It's a comfy sofa. We're asking PRICE with pickup on Saturday and no delivery."
+    speaker = Speaker(model(), Blurts(blurted, good))
+    move = Move(role="seller", action="offer", terms=OPENING)
+    keep = ["My client is moving to Boston"]
+    line = await speaker.say(LISTING, move, "friendly", [], "", quiet=keep)
+    assert line == good.replace("PRICE", "$250") and speaker.rejected == 1

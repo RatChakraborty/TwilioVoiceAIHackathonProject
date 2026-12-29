@@ -111,6 +111,23 @@ def _claims(condition: re.Pattern, text: str) -> set[bool]:
     return {not DENIED.search(text[: found.start()]) for found in condition.finditer(text)}
 
 
+# A small model sometimes calls the couch a desk.
+THINGS = re.compile(
+    r"\b(?:couch|couche|sofa|loveseat|desk|armchair|bookshelf|dresser|wardrobe|mattress|bunk bed|dining table|"
+    r"bike|bicycle|e-bike|scooter|skateboard|snowboard|kayak|treadmill|stroller|lawn mower|guitar|piano|drum kit|"
+    r"camera|laptop|tablet|monitor|television|console|fridge|freezer|washing machine|dryer|barbecue|"
+    r"record player|espresso machine|sewing machine|tent|rug|dress|coat)s?\b",
+    re.IGNORECASE,
+)
+SAME_THING = {
+    "sofa": "couch",
+    "loveseat": "couch",
+    "couche": "couch",
+    "bicycle": "bike",
+    "e-bike": "bike",
+}
+
+
 def _misstates(condition: re.Pattern, text: str, public_text: str) -> bool:
     """True if a line says something about the item's state that nobody has said, or the opposite of it."""
     return not _claims(condition, text) <= _claims(condition, public_text)
@@ -134,6 +151,11 @@ def _named(text: str, issue: Issue) -> set[str]:
             text = re.sub(rf"\b{re.escape(phrase)}\b", " ", text)
     named |= {o.id for o in issue.options if mentions(text, option_words(o, issue))}
     return named
+
+
+def _thing(word: str) -> str:
+    word = word.lower().removesuffix("s")
+    return SAME_THING.get(word, word)
 
 
 def contradicts(point: str, move: Move, listing: Listing) -> bool:
@@ -182,6 +204,8 @@ def check_speech(text: str, move: Move, public_text: str, max_chars: int = 320) 
         return "invented claim"
     if PRIVATE.search(text):
         return "private language"
+    if {_thing(m) for m in THINGS.findall(text)} - {_thing(m) for m in THINGS.findall(public_text)}:
+        return "another item"
     if any(_misstates(condition, text, public_text) for condition in CONDITION):
         return "invented condition"
     if move.action == "walk" and TAKES_IT.search(text):

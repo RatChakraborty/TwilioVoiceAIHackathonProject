@@ -12,11 +12,12 @@ from collections import deque
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
+from .answers import discreet, touches
 from .domain import Listing, Move, Role, Style, Terms, describe_package, dollars
 from .guard import check_options, check_speech
 from .llm import Model, ModelUnavailable
 from .money import amounts
-from .points import carried, kind_of_reason
+from .points import WEAKENS, carried, kind_of_reason
 
 if TYPE_CHECKING:
     from .local_model import LocalModel
@@ -136,7 +137,10 @@ def useful_facts(listing: Listing, role: Role) -> list[str]:
     """The facts that help this side. A buyer's agent has no reason to praise what it wants cheaper."""
     facts = [s for s in SENTENCE.split(listing.description) if s] + listing.facts
     flaws = [f for f in facts if kind_of_reason(f) == "trouble" and not HARMLESS.search(f)]
-    return flaws if role == "buyer" else [f for f in facts if f not in flaws]
+    if role == "buyer":
+        return flaws
+    # A seller's agent has no reason to mention a hurry either.
+    return [f for f in facts if f not in flaws and not WEAKENS.search(f)]
 
 
 def local_prompt(
@@ -206,6 +210,15 @@ def check_line(line: str, listing: Listing, move: Move, history: list[Move]) -> 
     )
 
 
+def gives_away(line: str, move: Move, quiet: Sequence[str]) -> str | None:
+    """Catch a remark about something private. Offers and the person's own points are left alone."""
+    for sentence in SENTENCE.split(line):
+        own = move.remark and carried(move.remark, sentence) >= CLEARLY
+        if "$" not in sentence and not own and touches(sentence, quiet):
+            return "something private"
+    return None
+
+
 def fresh(line: str, earlier: Sequence[str]) -> str:
     """Leave out remarks already made on this call. A sentence with an amount always stays."""
     said = {s.lower() for text in earlier for s in SENTENCE.split(text)}
@@ -229,9 +242,14 @@ class Speaker:
         they_said: str,
         seed: int = 0,
         earlier: Sequence[str] = (),
+        quiet: Sequence[str] = (),
     ) -> str:
-        """`history` is the table before this move and `earlier` is every line of this call so far."""
-        line = await self._line(listing, move, style, history, they_said, seed)
+        """`history` is the table before this move and `earlier` is every line of this call so far.
+
+        `quiet` is what this side keeps private. It only takes things out and never reaches a model.
+        """
+        listing = discreet(listing, quiet)
+        line = await self._line(listing, move, style, history, they_said, seed, quiet)
         return fresh(line, earlier)
 
     async def _line(
@@ -242,6 +260,7 @@ class Speaker:
         history: list[Move],
         they_said: str,
         seed: int,
+        quiet: Sequence[str],
     ) -> str:
         public = public_text(listing, move)
         fallback = template(listing, move, style, history, seed)
@@ -265,6 +284,7 @@ class Speaker:
                     elif made < CLEARLY:
                         problem = "half a point"
                 problem = problem or check_line(line, listing, move, history)
+                problem = problem or gives_away(line, move, quiet)
                 if not problem and line.lower() not in said:
                     self.written += 1
                     self.said.append(line)
@@ -282,7 +302,7 @@ class Speaker:
         line = " ".join(line.strip().strip('"').split())
         if move.remark and carried(move.remark, line) < CLEARLY:
             line = weave(line, move.remark)
-        if check_line(line, listing, move, history):
+        if check_line(line, listing, move, history) or gives_away(line, move, quiet):
             self.rejected += 1
             log.info("model line rejected, using a written one (%s so far)", self.rejected)
             return fallback

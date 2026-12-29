@@ -121,3 +121,17 @@ async def test_exam_is_marked_fairly():
     report = await sit(None)
     assert report["cases"] == len(CASES) == len({(c.text, c.role) for c in CASES})
     assert 0.4 < report["right"] < 1
+
+
+async def test_a_deal_the_written_rules_heard_as_a_refusal_is_checked_first():
+    hears, *_ = listener("accept")
+    assert not (await hears.hear("I'm firm on that.", LISTING, "seller", "offer")).sure
+    assert (await hears.hear("Go on then.", LISTING, "seller", "offer")).sure
+
+
+async def test_a_story_about_a_price_offers_nothing():
+    hears, *_ = listener("counter=900")
+    assert (await hears.hear("I paid 900 for my last couch.", LISTING, "buyer", "offer")).empty
+    hears, *_ = listener("counter=200")
+    heard = await hears.hear("I paid 300 for my last one, so 200.", LISTING, "buyer", "offer")
+    assert heard.counter_minor == 20_000

@@ -94,6 +94,10 @@ FRIENDLY_NO = re.compile(
     r"\b(?:no (?:problem|worries|objections?|doubt)|not a problem|(?:don't see )?why not|don't mind)\b",
     re.IGNORECASE,
 )
+STORY = re.compile(
+    r"\b(?:i|we|my \w+) (?:once )?(?:paid|spent)\b[^.,;]*|\b(?:cost|set) (?:me|us)\b[^.,;]*",
+    re.IGNORECASE,
+)
 UNSURE = re.compile(
     r"\b(?:not (?:really )?(?:sure|certain)|unsure|don't know|no idea|maybe|let me think|hold on|"
     r"(?:one|a|just a) (?:sec|second|moment|minute))\b",
@@ -366,6 +370,7 @@ def by_rule(text: str, listing: Listing, role: Role, focus: str | None = None) -
         heard.accept = False  # "Should I take it?" is a question for the agent.
     if text.strip().endswith("?"):
         heard.question = text.strip()[:240]
+    Listener._not_an_offer(heard, text)
     return heard
 
 
@@ -465,6 +470,8 @@ class Listener:
             if not found:
                 return rules
             heard = self._merge(*found, rules, text)
+            if focus == "offer" and heard.accept and (rules.hold or rules.walk or rules.nudge):
+                heard.sure = False  # "I'm firm on that" is no yes, so ask before taking it as one.
             if focus == "offer" and heard.empty:
                 heard = rules.model_copy(update={"sure": not (rules.accept or rules.walk)})
             if focus == "confirm" and not heard.sure:
@@ -490,6 +497,13 @@ class Listener:
         return self._verify(heard, text, listing, rules)
 
     @staticmethod
+    def _not_an_offer(heard: Heard, text: str) -> None:
+        """ "I paid 900 for my last one" is a story about a price and offers nothing."""
+        told = {a for m in STORY.finditer(text) for a in amounts(m[0])}
+        if heard.counter_minor in told and set(amounts(text)) == told:
+            heard.counter_minor = None
+
+    @staticmethod
     def _merge(heard: Heard, tell: bool, rules: Heard, text: str) -> Heard:
         """The local model decides what was meant. The rules keep it from going too far."""
         if heard.answer == "yes" and NO.search(FRIENDLY_NO.sub("", text)):
@@ -502,6 +516,7 @@ class Listener:
         if heard.bare:
             heard.ask = rules.ask
         heard.question = rules.question
+        Listener._not_an_offer(heard, text)
         return heard
 
     @staticmethod
