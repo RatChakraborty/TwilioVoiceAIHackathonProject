@@ -113,6 +113,8 @@ finished and how long the writing and whispers took. It holds no words or prices
 
 - Each person's page opens with a long random token. The view-only page has no limits, emails,
   codes or whispers.
+- The seller sends the buyer an invitation link. Opening it gives the buyer a new link and call code
+  and turns the invitation off, so the seller can't read the buyer's page.
 - The hold amount equals the buyer's limit, so the seller never sees it, in the page or the email.
 - Events form a hash chain, so edits to a stored history are detected when it loads.
 - Deals are deleted after 30 days, when the server next starts.

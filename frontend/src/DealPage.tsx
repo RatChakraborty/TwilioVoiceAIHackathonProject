@@ -1,6 +1,6 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { Finish, MODE, Replay } from "./After";
-import { type Config, type Role, type View, call, cents, dollars, useDeal } from "./api";
+import { type Config, type Role, type View, call, cents, claimed, dollars, useDeal } from "./api";
 import { OfferChart } from "./OfferChart";
 import { canListen, usePhone } from "./phone";
 import { Preferences, readValues, StyleField } from "./Preferences";
@@ -20,6 +20,7 @@ export function DealPage(props: { token?: string; dealId?: string; config: Confi
   if (missing) return <p className="problem">This link doesn't match a deal.</p>;
   if (!view) return <p className="quiet">Loading…</p>;
   const role = view.viewer === "public" ? null : view.viewer;
+  if (view.me?.invited) return <Invitation view={view} token={token} />;
   const done = DONE.includes(view.status);
   const started = view.moves.length > 0 || done;
   return (
@@ -58,6 +59,40 @@ export function DealPage(props: { token?: string; dealId?: string; config: Confi
         {role && <Handset view={view} token={token} config={config} />}
       </div>
     </>
+  );
+}
+
+/** The seller made this link, so the buyer swaps it for one the seller doesn't know. */
+function Invitation({ view, token }: { view: View; token: string }) {
+  const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState(false);
+  const open = async () => {
+    setBusy(true);
+    try {
+      const made = await call<{ token: string }>("/me/claim", {}, token);
+      claimed.set(token, made.token);
+      location.replace(`#/me/${made.token}`);
+    } catch (error) {
+      setProblem((error as Error).message);
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="panel">
+      <h1>{view.listing.title}</h1>
+      <p>
+        Asking {dollars(view.listing.asking_minor)}. {view.listing.description}
+      </p>
+      <p>
+        You're invited to haggle for this as the buyer. Opening your page gives you a new link and
+        turns this one off, so the seller can't see your limit.
+      </p>
+      {problem && <p className="problem" role="alert">{problem}</p>}
+      <button type="button" disabled={busy} onClick={open}>
+        Open my private page
+      </button>
+      <p className="quiet">Are you the seller? Leave this for your buyer to press.</p>
+    </section>
   );
 }
 

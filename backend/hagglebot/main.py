@@ -192,7 +192,7 @@ def create_app(settings: Settings | None = None, deals: Deals | None = None) -> 
         )
         people = {
             "seller": Person(name=data.name.strip(), email=checked_email(data.email)),
-            "buyer": Person(),
+            "buyer": Person(invited=True),
         }
         deal = deals.create(listing, people)
         return {
@@ -210,6 +210,11 @@ def create_app(settings: Settings | None = None, deals: Deals | None = None) -> 
         if deal_id not in deals.deals:
             raise HTTPException(404, "no such deal")
         return deals.view(deals.deals[deal_id])
+
+    @app.post("/api/me/claim")
+    async def claim(who: Me):
+        """The buyer trades the link the seller sent for one the seller never sees."""
+        return {"token": deals.claim(*who)}
 
     @app.post("/api/me/contact")
     async def contact(data: ContactInput, who: Me):
@@ -317,6 +322,10 @@ def create_app(settings: Settings | None = None, deals: Deals | None = None) -> 
             gone = asyncio.create_task(socket.receive_text())
             while not gone.done():
                 changed.clear()
+                if token and deals.by_token(token) != (deal, viewer):
+                    gone.cancel()
+                    await socket.close(4404)  # The person has claimed a new link since.
+                    return
                 await socket.send_json(deals.view(deal, viewer))
                 waiter = asyncio.create_task(changed.wait())
                 await asyncio.wait({waiter, gone}, return_when=asyncio.FIRST_COMPLETED)

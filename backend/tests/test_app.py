@@ -383,6 +383,26 @@ def test_an_unpaid_deal_can_be_paid_later(client):
     assert again.status_code == 409, "nobody pays twice"
 
 
+def test_the_seller_cannot_use_the_buyers_link_once_it_is_claimed(client):
+    pair = new_pair(client)
+    sent = auth(pair["buyer_token"])
+    before = client.get("/api/me", headers=sent).json()["me"]
+    assert before["invited"] is True
+    with client.websocket_connect("/watch") as peeking:
+        peeking.send_json({"token": pair["buyer_token"]})
+        assert peeking.receive_json()["viewer"] == "buyer"
+        own = client.post("/api/me/claim", headers=sent).json()["token"]
+        with pytest.raises(WebSocketDisconnect) as closed:
+            peeking.receive_json()
+        assert closed.value.code == 4404
+    assert client.get("/api/me", headers=sent).status_code == 401
+    after = client.get("/api/me", headers=auth(own)).json()["me"]
+    assert after["invited"] is False and after["code"] != before["code"]
+    assert client.post("/api/me/claim", headers=auth(own)).status_code == 409
+    seller = client.get("/api/me", headers=auth(pair["token"]))
+    assert seller.json()["me"]["invited"] is False and own not in seller.text
+
+
 def test_unsigned_stripe_messages_are_refused(client):
     assert client.post("/stripe/webhook", content=b"{}").status_code == 400
 

@@ -44,6 +44,8 @@ class Person:
     # Keyed in on the phone. Short, so guesses are limited per call and codes die with the deal.
     code: str = field(default_factory=lambda: f"{secrets.randbelow(900_000) + 100_000}")
     simulated: bool = False
+    # Someone else made this link and still knows it, so the person swaps it for their own.
+    invited: bool = False
     calls: int = 0
     # The seller's payout account at the payment provider.
     account_id: str = ""
@@ -149,16 +151,31 @@ class Deals:
         day_ago = time.time() - 86_400
         if sum(d.created_at > day_ago for d in self.deals.values()) >= MAX_DEALS_PER_DAY:
             raise TableError("too many deals today, please try again tomorrow")
-        used = {p.code for d in self.deals.values() for p in d.people.values()}
         for person in people.values():
-            while person.code in used:
-                person.code = Person().code
-            used.add(person.code)
+            self._new_code(person, {p.code for p in people.values() if p is not person})
         deal_id = secrets.token_urlsafe(9)
         deal = Deal(deal_id, Table(deal_id, listing), people, practice)
         self.deals[deal_id] = deal
         self.save(deal)
         return deal
+
+    def _new_code(self, person: Person, taken: set[str]) -> None:
+        used = taken | {
+            p.code for d in self.deals.values() for p in d.people.values() if p is not person
+        }
+        while person.code in used:
+            person.code = Person().code
+
+    def claim(self, deal: Deal, role: Role) -> str:
+        """Swap an invitation for a link and a call code that only this person knows."""
+        person = deal.people[role]
+        if not person.invited:
+            raise TableError("This link is already yours alone.")
+        fresh = Person()
+        person.token, person.code, person.invited = fresh.token, fresh.code, False
+        self._new_code(person, set())
+        self.changed(deal)
+        return person.token
 
     def create_practice(self, sample: str = "couch", name: str = "", email: str = "") -> Deal:
         listing, seller = SAMPLES[sample]()
@@ -558,6 +575,7 @@ class Deals:
                 "name": person.name,
                 "email": person.email,
                 "code": person.code,
+                "invited": person.invited,
                 "payout_ready": person.account_ready,
             }
         return view

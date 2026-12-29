@@ -1,7 +1,7 @@
 import "@fontsource-variable/bricolage-grotesque";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { type Config, call } from "./api";
+import { type Config, call, claimed } from "./api";
 import { DealPage } from "./DealPage";
 import { MarketPage } from "./Market";
 import { Home, NewDeal } from "./Start";
@@ -21,7 +21,8 @@ function App() {
     return () => removeEventListener("hashchange", changed);
   }, []);
 
-  const [, page = "", key = ""] = hash.split("/");
+  const [, page = "", link = ""] = hash.split("/");
+  const key = page === "me" ? claimed.get(link) : link;
   let body = <p className="quiet">Loading…</p>;
   if (failed) body = <p className="problem">The server isn't answering. Please reload the page.</p>;
   else if (config && page === "new") body = <NewDeal />;
