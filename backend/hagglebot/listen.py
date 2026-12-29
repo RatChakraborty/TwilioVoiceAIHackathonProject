@@ -5,11 +5,11 @@ owns the numbers: an amount from the model counts only if the money parser also 
 """
 
 import re
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .domain import Listing, Role, Style
+from .domain import Listing, Role, Style, mentions, option_words
 from .llm import Model, ModelUnavailable
 from .money import amounts
 
@@ -44,10 +44,17 @@ class Heard(BaseModel):
     repeat: bool = False
     remark: str = Field(default="", max_length=240)
     question: str = Field(default="", max_length=240)
+    # False when the local model hesitated, so the agent should ask before acting.
+    sure: bool = True
 
     @property
     def empty(self) -> bool:
-        return self == Heard()
+        return self.bare and self.answer is None
+
+    @property
+    def bare(self) -> bool:
+        """Nothing but a yes, a no or silence."""
+        return self == Heard(answer=self.answer, sure=self.sure)
 
 
 SYSTEM = """You convert one sentence that a person said privately to their own haggling agent into
@@ -79,6 +86,10 @@ YES = re.compile(
 )
 NO = re.compile(
     r"\b(?:no|nope|nah|not|don't|do not|wrong|incorrect|never|cancel|stop)\b", re.IGNORECASE
+)
+# These hold a "no" and mean yes.
+FRIENDLY_NO = re.compile(
+    r"\b(?:no (?:problem|worries|objections?|doubt)|(?:don't see )?why not)\b", re.IGNORECASE
 )
 ACCEPT = re.compile(
     r"\b(?:take (?:it|that|the deal|the offer)|accept(?: (?:it|that|the deal|the offer))?|"
@@ -176,24 +187,6 @@ WORTH = re.compile(
 )
 
 
-def _option_words(option, issue) -> list[str]:
-    """Words that point at one option. Words shared with the other options tell us nothing."""
-    others = " ".join(o.label.lower() for o in issue.options if o.id != option.id)
-    label = [
-        w for w in re.findall(r"[a-z]+", option.label.lower()) if len(w) > 3 and w not in others
-    ]
-    ignore = {"buyer", "seller", "with", "pickup", "included"}
-    return [option.id.replace("_", " "), *option.keywords, *(w for w in label if w not in ignore)]
-
-
-def _mentions(text: str, words: list[str]) -> re.Match | None:
-    for word in words:
-        match = re.search(rf"\b{re.escape(word.lower())}(?:s|ed|ing|y)?\b", text.lower())
-        if match:
-            return match
-    return None
-
-
 def wishes_by_rule(text: str, listing: Listing, focus: str | None = None) -> list[OptionWish]:
     """Find options in plain speech. `focus` is the issue the agent just asked about."""
     found: list[OptionWish] = []
@@ -202,7 +195,7 @@ def wishes_by_rule(text: str, listing: Listing, focus: str | None = None) -> lis
         hits: list[OptionWish] = []
         for clause in clauses:
             for option in issue.options:
-                match = _mentions(clause, _option_words(option, issue))
+                match = mentions(clause, option_words(option, issue))
                 if not match or any(h.option == option.id for h in hits):
                     continue
                 refused = bool(REFUSE.search(clause[: match.start()]))
@@ -277,7 +270,23 @@ def keeps_secret(text: str) -> bool:
     return bool(told and SECRET.search(text[: told.start()]))
 
 
+VERBS = "live|need|want|love|like|drive|work|know|think|collect|own|hope|play|study|teach"
+
+
 def _third_person(remark: str) -> str:
+    remark = re.sub(
+        rf"\bI ((?:really |just )?(?:{VERBS}))\b",
+        lambda m: (
+            "I "
+            + (
+                m[1][:-1] + "ies"
+                if m[1].endswith("dy")
+                else m[1] + ("es" if m[1].endswith("ch") else "s")
+            )
+        ),
+        remark,
+        flags=re.IGNORECASE,
+    )
     swaps = {
         "i'm": "my client is",
         "i've": "my client has",
@@ -299,14 +308,33 @@ def _third_person(remark: str) -> str:
     return (text[:1].upper() + text[1:])[:240]
 
 
+if TYPE_CHECKING:
+    from .local_model import LocalModel
+
+
 class Listener:
-    def __init__(self, model: Model):
-        self.model = model
+    """Reads what a person told their agent. A local model comes first, and when there is one the
+    sentence never goes to an outside model."""
+
+    def __init__(self, model: Model, local: "LocalModel | None" = None):
+        self.model, self.local = model, local
 
     async def hear(
         self, text: str, listing: Listing, role: Role, focus: str | None = None, asked: str = ""
     ) -> Heard:
         rules = by_rule(text, listing, role, focus)
+        if self.local and self.local.path:
+            if not self.local.ready:
+                return rules
+            topics = {None: "nothing", "confirm": "yes or no", "limit": "limit", "style": "style"}
+            about = topics.get(focus) or listing.issue(focus).label
+            found = await self.local.hear(text, listing, role, about)
+            if not found:
+                return rules
+            heard = self._merge(*found, rules, text)
+            if focus == "confirm" and not heard.sure:
+                heard.answer = None  # A doubtful yes or no is asked again.
+            return heard
         if not self.model.ready:
             return rules
         payload = {
@@ -325,6 +353,16 @@ class Listener:
         except (ModelUnavailable, ValidationError):
             return rules
         return self._verify(heard, text, listing, rules)
+
+    @staticmethod
+    def _merge(heard: Heard, tell: bool, rules: Heard, text: str) -> Heard:
+        """The local model decides what was meant. The rules keep it from going too far."""
+        if heard.answer == "yes" and NO.search(FRIENDLY_NO.sub("", text)):
+            heard.answer = None  # Nobody is charged on a doubtful yes, so ask again.
+        if tell:
+            heard.remark = rules.remark
+        heard.question = rules.question
+        return heard
 
     @staticmethod
     def _verify(heard: Heard, text: str, listing: Listing, rules: Heard) -> Heard:

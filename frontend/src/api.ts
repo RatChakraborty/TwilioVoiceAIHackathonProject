@@ -94,6 +94,7 @@ export interface Config {
   payments: "simulated" | "stripe_test" | "stripe";
   email: boolean;
   model: boolean;
+  private_whispers: boolean;
   samples: Record<string, Listing>;
 }
 
