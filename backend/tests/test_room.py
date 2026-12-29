@@ -303,7 +303,10 @@ async def test_a_yes_said_before_the_question_cannot_raise_a_limit():
     room = build(buyer, simulated=["seller"])
 
     async def rush():
-        await asyncio.gather(room.hear("buyer", "go up to two forty"), room.hear("buyer", "yes"))
+        now = asyncio.get_running_loop().time()
+        await asyncio.gather(
+            room.hear("buyer", "go up to two forty", now), room.hear("buyer", "yes", now)
+        )
 
     buyer.script.append(("My client is asking", rush))
     buyer.when("Do you accept", "yes")
