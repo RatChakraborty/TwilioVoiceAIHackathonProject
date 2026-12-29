@@ -101,9 +101,8 @@ def test_practice_call_from_link_to_receipt(client):
         heard = talk(
             socket,
             [
-                ("the most you'd pay", "two thirty"),
-                ("friendly, charming or tough", "charming"),
-                ("Is that right?", "yes"),
+                ("the most you'd pay", "two thirty, and I can pay cash tonight"),
+                ("I'll bring up that you can pay cash tonight", "yes"),
                 ("Do you accept", "yes"),
             ],
         )
@@ -197,9 +196,11 @@ def test_inbound_call_finds_a_deal_by_keypad_code(client):
     signed = {"X-Twilio-Signature": url}
     with client.websocket_connect("/relay", headers=signed) as socket:
         socket.send_json({"type": "setup", "callSid": "CA1"})
-        assert "six digit deal code" in socket.receive_json()["token"]
+        assert "Key in your code" in socket.receive_json()["token"]
         for digit in code:
             socket.send_json({"type": "dtmf", "digit": digit})
+        assert "talk to the other side's agent" in socket.receive_json()["token"]
+        socket.send_json({"type": "prompt", "voicePrompt": "you haggle for me", "last": True})
         assert "the most you'd pay" in socket.receive_json()["token"]
 
 
@@ -210,10 +211,9 @@ def test_inbound_practice_needs_no_code(client):
         heard = talk(
             socket,
             [
-                ("six digit", "practice please"),
+                ("Key in your code", "practice please"),
                 ("the most you'd pay", "240"),
-                ("tough?", "tough"),
-                ("Is that right?", "yes"),
+                ("Right?", "yes"),
                 ("Do you accept", "no"),
             ],
         )

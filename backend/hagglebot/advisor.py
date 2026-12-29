@@ -3,12 +3,16 @@
 Everything written here is heard by one person only.
 """
 
+import re
 from dataclasses import dataclass
 
 from .domain import Listing, Mandate, Role, Style, Terms, describe_package, dollars, other
 from .engine import Directive, step_size
 from .guard import INVENTED, PRIVATE
 from .listen import Heard, Listener, OptionWish
+from .money import rejoin
+from .points import MOST, merge, problem, to_client
+from .points import listen as listen_for_points
 from .table import Table, TableError
 
 # A preference without an amount counts as this share of the asking price.
@@ -44,9 +48,14 @@ def apply_wishes(
 
 
 class Briefing:
-    """A short interview that ends with a mandate the person has heard and confirmed."""
+    """A short interview that ends with a mandate the person has heard and confirmed.
+
+    The person can say what to argue with, and what to keep quiet about, in any answer. `quick` puts everything
+    into one question.
+    """
 
     def __init__(self, listing: Listing, role: Role, listener: Listener, quick: bool = False):
+        self.quick = quick
         self.listing = listing
         self.role = role
         self.listener = listener
@@ -54,10 +63,15 @@ class Briefing:
         self.values = {i.id: {o.id: 0 for o in i.options} for i in listing.issues}
         self.style: Style = "friendly"
         self.hands_off = False
+        # What the agent may say out loud, and what it must not.
+        self.say: list[str] = []
+        self.keep: list[str] = []
+        self.refused: list[tuple[str, str]] = []
         self.steps = ["limit"]
         if not quick:
             self.steps += [f"issue:{i.id}" for i in listing.issues if len(i.options) > 1]
-        self.steps += ["style", "confirm"]
+            self.steps += ["points"]
+        self.steps += ["confirm"]
         self.misses = 0
         self.confirmed = False
 
@@ -67,6 +81,13 @@ class Briefing:
 
     def question(self) -> str:
         if self.step == "limit":
+            if self.quick:
+                item = self.listing.title[:1].lower() + self.listing.title[1:]
+                most = "most you'd pay" if self.role == "buyer" else "least you'd take"
+                return (
+                    f"It's a {item}, for {dollars(self.listing.asking_minor)}. "
+                    f"What's the {most}, and what should I bring up? Your limit stays between us."
+                )
             if self.role == "buyer":
                 return (
                     f"They're asking {dollars(self.listing.asking_minor)}. "
@@ -80,45 +101,67 @@ class Briefing:
             issue = self.listing.issue(self.step.partition(":")[2])
             labels = join([o.label for o in issue.options])
             return issue.ask.get(self.role) or f"{issue.label}: {labels}. Which works for you?"
-        if self.step == "style":
-            return "Should I be friendly, charming or tough?"
+        if self.step == "points":
+            example = (
+                "like paying cash or something wrong with it"
+                if self.role == "buyer"
+                else "like how well it works"
+            )
+            return f"What should I use to argue your case, {example}? And is there anything to keep quiet?"
         return self.read_back()
 
     def read_back(self) -> str:
-        verb = "pay up to" if self.role == "buyer" else "take no less than"
-        lines = [f"Here's what I have. You'd {verb} {dollars(self.limit)}."]
+        verb = "Up to" if self.role == "buyer" else "No less than"
+        lines = [f"{verb} {dollars(self.limit)}."]
         for issue in self.listing.issues:
-            if len(issue.options) < 2:
-                continue
             options = self.values[issue.id]
+            gain = max(options.values()) - min(options.values())
+            if len(issue.options) < 2 or (len(options) == len(issue.options) and not gain):
+                continue  # Anything goes, so there's nothing to check.
             labels = join([o.label for o in issue.options if o.id in options])
-            best = max(options, key=options.get)
-            gain = options[best] - min(options.values())
             line = f"{issue.label}: {labels}"
             if gain:
-                line += f", and {issue.option(best).label} is worth about {dollars(gain)} to you"
+                best = issue.option(max(options, key=options.get)).label
+                line += f", and {best} is worth about {dollars(gain)} to you"
             lines.append(line + ".")
-        lines.append(f"I'll be {STYLE_TEXT[self.style]}.")
+        if self.say:
+            lines.append(
+                f"I'll bring up that {join([to_client(p) for p in self.say], 'and that')}."
+            )
+        if self.keep:
+            lines.append(
+                f"I'll keep quiet that {join([to_client(p) for p in self.keep], 'and that')}."
+            )
+        for point, why in self.refused[:1]:
+            lines.append(f"I can't say {to_client(point)}, because {why}.")
         lines.append(
-            "I can close any deal inside those limits without asking you again."
+            "I can close inside your limit without asking you."
             if self.hands_off
-            else "I'll check with you before closing."
+            else "I'll check with you before I close."
         )
-        return " ".join([*lines, "Is that right?"])
+        return " ".join([*lines, "Right?"])
 
     async def hear(self, text: str) -> str:
         """Take one answer and return what to say next."""
         step = self.step
+        text = rejoin(text, self.listing.asking_minor)
+        noted, text = self._note(text, step)
         focus = step.partition(":")[2] if step.startswith("issue:") else step
+        # An amount in answer to "what should I bring up?" is not a new limit.
+        focus = None if step == "points" else focus
         heard = await self.listener.hear(text, self.listing, self.role, focus, self.question())
+        if step == "points":
+            heard = heard.model_copy(update={"counter_minor": None})
         changed = self._absorb(heard, step)
         if isinstance(changed, str):
             return changed
+        changed = changed or noted
 
         if step == "confirm":
+            self.refused = [] if not noted else self.refused
             if heard.answer == "yes" and not changed:
                 self.confirmed = True
-                return "Great."
+                return "" if self.quick else "Great."
             if changed:
                 return self.read_back()
             self.misses += 1
@@ -128,16 +171,40 @@ class Briefing:
                 else "Sorry, is that right? You can say yes, or tell me what to change."
             )
 
-        answered = {
-            "limit": self.limit is not None,
-            "style": heard.style is not None or self.misses > 0 or heard.answer is not None,
-        }.get(step, bool(heard.wishes) or heard.answer is not None or self.misses > 0)
+        answered = {"limit": self.limit is not None, "points": True}.get(
+            step, bool(heard.wishes) or heard.answer is not None or self.misses > 0
+        )
         if not answered:
             self.misses += 1
             return "Sorry, I didn't catch that. " + self.question()
         self.misses = 0
         self.steps.pop(0)
         return self.question()
+
+    def _note(self, text: str, step: str) -> tuple[bool, str]:
+        """Store any reasons and secrets in an answer. Returns whether there were any, and the rest."""
+        told = listen_for_points(text, self.role, asked=step == "points", limit_minor=self.limit)
+        if step == "confirm" and not told.any:
+            return self._swap(text), text
+        self.say = [p for p in merge(self.say, told.say) if p not in told.keep]
+        self.keep = merge(self.keep, told.keep)
+        self.refused = told.refused or self.refused
+        return told.any, told.rest
+
+    def _swap(self, text: str) -> bool:
+        """ "You can mention that" and "don't mention that", said about what was just read back."""
+        if self.keep and re.search(
+            r"\b(?:can|do|should|please) (?:say|mention|tell)\b", text, re.IGNORECASE
+        ):
+            if not problem(self.keep[-1], self.limit) and not re.search(r"\b(?:don't|not)\b", text):
+                self.say = [*self.say, self.keep.pop()][-MOST:]
+                return True
+        elif self.say and re.search(
+            r"\b(?:don't|do not) (?:say|mention|tell|bring)\b", text, re.IGNORECASE
+        ):
+            self.keep = [*self.keep, self.say.pop()][-MOST:]
+            return True
+        return False
 
     def _absorb(self, heard: Heard, step: str) -> bool | str:
         """Store what was said. Returns a correction to speak if an answer cannot be right."""
@@ -170,6 +237,9 @@ class Briefing:
             values=self.values,
             style=self.style,
             auto_close=self.hands_off,
+            # The limit can change after a point was made, so look at each one again.
+            say=[p for p in self.say if not problem(p, self.limit)],
+            keep=self.keep,
         )
 
 
@@ -178,6 +248,8 @@ class Reply:
     text: str
     # False keeps the haggle paused while the person answers a question.
     resume: bool = True
+    # Something to ask the other side out loud.
+    ask: str = ""
 
 
 class Coach:
@@ -225,7 +297,7 @@ class Coach:
     def _check(self, heard: Heard) -> Reply | None:
         """Ask first if the model hesitated. Walking away or a looser limit is always asked about,
         and repeating the offers does no harm."""
-        if heard.sure or heard.bare or heard.walk:
+        if heard.sure or heard.bare or heard.walk or heard.ask:
             return None
         looser = heard.limit_minor is not None and self._loosens(heard.limit_minor)
         only_limit = heard == Heard(limit_minor=heard.limit_minor, sure=False)
@@ -311,6 +383,11 @@ class Coach:
         if heard.walk:
             self.pending = ("walk", None, None)
             return Reply("You want me to walk away from this?", resume=False)
+
+        if heard == Heard(
+            ask=heard.ask, answer=heard.answer, question=heard.question, sure=heard.sure
+        ):
+            return Reply("Okay, I'll ask them.", ask=heard.ask)
 
         done: list[str] = []
         # A remark is stored with the move, where the other side can read it, so check it here.

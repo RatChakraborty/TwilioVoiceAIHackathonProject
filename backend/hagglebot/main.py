@@ -20,6 +20,7 @@ from .domain import MAX_MINOR, Listing, Mandate, Role, Style
 from .handoff import HandoffError
 from .payments import PaymentError, webhook_is_genuine
 from .phone import CallError, Phone, router
+from .points import tidy
 from .samples import SAMPLES
 from .table import TableError
 
@@ -32,6 +33,8 @@ class Input(BaseModel):
 
 
 class PracticeInput(Input):
+    # Haggle with the simulated seller's agent yourself, instead of sending your own.
+    direct: bool = False
     sample: Literal["couch", "bike"] = "couch"
     name: str = Field(default="", max_length=60)
     email: str = Field(default="", max_length=200)
@@ -56,6 +59,9 @@ class MandateInput(Input):
     values: dict[str, dict[str, Annotated[int, Field(ge=0, le=MAX_MINOR)]]]
     style: Style = "friendly"
     auto_close: bool = False
+    # What the agent may bring up, and what it must keep quiet, in the person's own words.
+    say: list[Annotated[str, Field(max_length=160)]] = Field(default_factory=list, max_length=4)
+    keep: list[Annotated[str, Field(max_length=160)]] = Field(default_factory=list, max_length=4)
     # "card" opens Stripe's card page. "test_card" skips it.
     payment: Payment = "none"
 
@@ -167,6 +173,8 @@ def create_app(settings: Settings | None = None, deals: Deals | None = None) -> 
     @app.post("/api/practice", status_code=201)
     async def practice(data: PracticeInput):
         deal = deals.create_practice(data.sample, data.name.strip(), checked_email(data.email))
+        if data.direct:
+            await deals.seat_direct(deal, "buyer")
         return {"deal_id": deal.id, "token": deal.people["buyer"].token}
 
     @app.post("/api/market", status_code=201)
@@ -230,9 +238,18 @@ def create_app(settings: Settings | None = None, deals: Deals | None = None) -> 
     async def mandate(data: MandateInput, who: Me):
         deal, role = who
         back = page_of(deal, role)
-        chosen = Mandate(role=role, **data.model_dump(exclude={"payment"}))
+        words = {
+            name: [t for p in getattr(data, name) if (t := tidy(p))] for name in ("say", "keep")
+        }
+        chosen = Mandate(role=role, **{**data.model_dump(exclude={"payment"}), **words})
         await deals.seat(deal, chosen, data.payment, back)
         return deals.view(deal, role)
+
+    @app.post("/api/me/talk")
+    async def talk(who: Me):
+        """This person will haggle with the other side's agent themselves."""
+        await deals.seat_direct(*who)
+        return deals.view(*who)
 
     @app.post("/api/me/hold/refresh")
     async def refresh(who: Me):

@@ -90,6 +90,8 @@ def turning_points(table: Table, viewer: str) -> list[dict]:
     side: dict[Role, str] = {"buyer": "The buyer's agent", "seller": "The seller's agent"}
     if mine:
         side = {mine: "Your agent", other(mine): "Their agent"}
+    if table.direct:
+        side[table.direct] = "You" if mine == table.direct else f"The {table.direct}"
 
     gap = offers["seller"].terms.price_minor - offers["buyer"].terms.price_minor
     points = []
@@ -111,7 +113,7 @@ def turning_points(table: Table, viewer: str) -> list[dict]:
         if table.mediated:
             text = "The agents ran out of turns, and you both took the neutral suggestion."
             points.append({"turn": end, "text": text})
-        if mine:
+        if mine and not table.mandates[mine].direct:
             left = table.mandates[mine].surplus(table.terms)
             text = (
                 f"You closed {dollars(left)} inside your limit."

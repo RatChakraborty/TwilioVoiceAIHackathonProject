@@ -57,7 +57,7 @@ def test_a_model_rehearsal_needs_a_model(monkeypatch):
 async def test_playing_in_the_terminal(monkeypatch, capsys, sample, last, ending):
     listing, _ = SAMPLES[sample]()
     limit = str(listing.asking_minor // 100)
-    answers = iter([limit, *(["either is fine"] * len(listing.issues)), "friendly", "yes"])
+    answers = iter([limit, *(["either is fine"] * len(listing.issues)), "nothing else", "yes"])
 
     async def ask(prompt):
         if "Deal?" in prompt:

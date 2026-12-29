@@ -31,6 +31,8 @@ class Timing:
     reaction_seconds: float = 0.7
     approval_seconds: float = 45.0
     rejoin_seconds: float = 45.0
+    # How long someone who does their own talking may think before the agent speaks again.
+    silence_seconds: float = 14.0
 
 
 class Leg:

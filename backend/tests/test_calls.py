@@ -80,7 +80,7 @@ async def test_the_bike_can_be_asked_for_by_name(deals):
     line = Line(deals)
     await line.send(type="setup")
     await line.send(type="prompt", voicePrompt="can I try the bike")
-    await line.until("You're buying a")
+    await line.until("steel road bike")
     assert "bike" in line.call.deal.table.listing.title.lower()
 
 
@@ -107,7 +107,7 @@ async def test_half_heard_and_unknown_messages_are_harmless(deals):
         await line.send(type="info", name="agentSpeaking", value="off")
     assert line.call.inbox.empty() and len(line.said) == 1
     await line.send(type="prompt", voicePrompt="two thirty")
-    await line.until("friendly, charming or tough")
+    await line.until("Right?")
 
 
 async def test_a_brief_the_table_refuses_is_asked_again(deals):
@@ -126,9 +126,7 @@ async def test_a_brief_the_table_refuses_is_asked_again(deals):
     await line.send(type="setup", customParameters={"ticket": pair.people["buyer"].token})
     await line.until("the most you'd pay")
     await line.send(type="prompt", voicePrompt="two thirty")
-    await line.until("friendly, charming or tough")
-    await line.send(type="prompt", voicePrompt="friendly")
-    await line.until("Is that right?")
+    await line.until("Right?")
     await line.send(type="prompt", voicePrompt="yes")
     await line.until("That can't be right.")
     assert "the most you'd pay" in line.said[-1] and "buyer" not in pair.table.mandates
@@ -141,7 +139,7 @@ async def test_a_brief_finished_on_the_page_moves_the_call_on(deals):
     await line.until("the most you'd pay")
     await deals.seat(deal, Mandate(role="buyer", **{**BUYER, "limit_minor": 21_000}))
     await line.send(type="prompt", voicePrompt="hello?")
-    await line.until("You'll hear both agents")
+    await line.until("Here we go")
     assert deal.table.mandates["buyer"].limit_minor == 21_000
 
 

@@ -1,6 +1,7 @@
 """Ties a table, its people, payment, email and live room together."""
 
 import asyncio
+import contextlib
 import hmac
 import logging
 import secrets
@@ -11,7 +12,7 @@ from typing import Literal
 
 from .advisor import Briefing
 from .config import Settings
-from .domain import Listing, Mandate, Role, dollars
+from .domain import Listing, Mandate, Role, dollars, speaks_for_self
 from .handoff import Handoff, HandoffError
 from .leg import Timing
 from .listen import Listener
@@ -20,6 +21,7 @@ from .local_model import LocalModel
 from .mailer import ADDRESS, Mailer, compose, compose_closing
 from .market import KEEP_SECONDS, Market
 from .payments import Hold, PaymentError, Payments, SimulatedPayments, StripePayments
+from .points import problem
 from .replay import turning_points
 from .room import Room
 from .samples import SAMPLES
@@ -254,6 +256,9 @@ class Deals:
     async def _seat(self, deal: Deal, mandate: Mandate, payment: Payment, url: str) -> None:
         role = mandate.role
         mandate = mandate.model_copy(update={"name": deal.people[role].name})
+        for point in mandate.say:
+            if why := problem(point, mandate.limit_minor):
+                raise TableError(f'I can\'t say "{point}", because {why}.')
         if role == "seller" and mandate.limit_minor > deal.table.listing.asking_minor:
             raise TableError("The least you'd accept can't be more than the asking price.")
         deal.table.check_seat(mandate)
@@ -263,6 +268,13 @@ class Deals:
             await self._cover(deal, mandate.limit_minor, payment, url)
         deal.table.seat(mandate)
         self.changed(deal)
+
+    async def seat_direct(self, deal: Deal, role: Role) -> None:
+        """This person does the talking and has no agent, so there's no limit or card hold to set up."""
+        async with deal.lock:
+            deal.table.seat(speaks_for_self(deal.table.listing, role, deal.people[role].name))
+            self.changed(deal)
+        self.maybe_start(deal)
 
     async def _cover(self, deal: Deal, limit_minor: int, payment: Payment, url: str) -> None:
         """Make sure any card hold is large enough for the limit."""
@@ -364,10 +376,13 @@ class Deals:
         return note.strip()
 
     async def _charge(self, deal: Deal) -> str:
-        if deal.hold is None:
-            return "Pay when you hand it over."
         table = deal.table
         price = table.terms.price_minor
+        if deal.hold is None and deal.practice and table.direct == "buyer":
+            with contextlib.suppress(PaymentError):
+                deal.hold = await self.simulated.demo_hold(deal.id, price)
+        if deal.hold is None:
+            return "Pay when you hand it over."
         try:
             deal.hold = await self.provider(deal).capture(
                 deal.hold, price, f"capture-{deal.hold.id}-{table.version}"
@@ -586,9 +601,11 @@ class Deals:
         table = deal.table
         if not deal.practice or table.status not in FINISHED or len(table.mandates) < 2:
             return None
-        reveal = {r: m.limit_minor for r, m in table.mandates.items()}
+        # Someone who did their own talking never set a limit.
+        limits = {r: m for r, m in table.mandates.items() if not m.direct}
+        reveal = {r: m.limit_minor for r, m in limits.items()}
         if table.terms:
-            reveal |= {f"{r}_kept": m.surplus(table.terms) for r, m in table.mandates.items()}
+            reveal |= {f"{r}_kept": m.surplus(table.terms) for r, m in limits.items()}
         return reveal
 
     async def close(self) -> None:

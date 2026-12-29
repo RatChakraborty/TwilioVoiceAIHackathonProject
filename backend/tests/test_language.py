@@ -270,13 +270,13 @@ async def test_full_brief():
     assert mandate.limit_minor == 23_000 and mandate.style == "charming" and mandate.auto_close
     assert mandate.values["pickup"] == {"saturday": 0, "tonight": 1_500}
     assert mandate.values["handoff"] == {"collect": 0}
-    assert "without asking you again" in replies[3]
+    assert "without asking you" in replies[3]
 
 
 async def test_brief_corrections_are_read_back():
-    briefing, replies = await brief("230", "friendly", "no", "make it 215", "yes", quick=True)
-    assert "What should I change?" in replies[2]
-    assert "$215" in replies[3]
+    briefing, replies = await brief("230", "no", "make it 215", "yes", quick=True)
+    assert "What should I change?" in replies[1]
+    assert "$215" in replies[2]
     assert briefing.mandate().limit_minor == 21_500
 
 
