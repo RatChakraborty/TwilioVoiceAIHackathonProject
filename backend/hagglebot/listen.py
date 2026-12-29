@@ -126,6 +126,21 @@ LIMIT = re.compile(
     r"no less than|min(?:imum)?|lowest|go (?:up |down )?to|budget|floor|least|the most)\b",
     re.IGNORECASE,
 )
+# "Don't go over 230" names a limit. Read as an offer, it would tell the other side that limit.
+PAST: dict[Role, re.Pattern] = {
+    role: re.compile(
+        rf"\b(?:don't|do not|never|not|can't|cannot|won't)\b[^,.;]*\b(?:{past})\b", re.IGNORECASE
+    )
+    for role, past in {
+        "buyer": "over|above|past|beyond|more than|higher than",
+        "seller": "under|below|past|beneath|less than|lower than",
+    }.items()
+}
+REFUSED = re.compile(
+    r"\b(?:don't|do not|never|can't|cannot|won't) (?:\w+ )?"
+    r"(?:offer|say|pay|give|go|do|ask for|accept|take)\b",
+    re.IGNORECASE,
+)
 COUNTER = re.compile(
     r"\b(?:offer|counter|ask for|try|say|tell them|propose|suggest)\b", re.IGNORECASE
 )
@@ -247,10 +262,14 @@ def by_rule(text: str, listing: Listing, role: Role, focus: str | None = None) -
     wish_money = {w.worth_minor for w in heard.wishes}
     money = [m for m in money if m not in wish_money]
     if money and not heard.hold:
-        if focus == "limit" or (LIMIT.search(text) and not COUNTER.search(text)):
+        capped = PAST[role].search(text) or (LIMIT.search(text) and not COUNTER.search(text))
+        if focus == "limit" or capped:
             heard.limit_minor = max(money) if role == "buyer" else min(money)
         elif COUNTER.search(text) or not heard.accept:
-            heard.counter_minor = money[-1]
+            clauses = re.split(r"[,;.]\s|\bbut\b", text)
+            refused = {m for c in clauses if REFUSED.search(c) for m in amounts(c)}
+            wanted = [m for m in money if m not in refused]
+            heard.counter_minor = wanted[-1] if wanted else None
     if not amounts(text) and not heard.hold:
         heard.nudge = next((n for n, p in NUDGES.items() if p.search(text)), None)
         heard.repeat = bool(REPEAT.search(text))

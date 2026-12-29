@@ -171,6 +171,25 @@ async def test_model_cannot_invent_an_amount():
     assert heard.counter_minor == 21_000 and heard.limit_minor is None
 
 
+@pytest.mark.parametrize(
+    "role, text, limit, counter",
+    [
+        ("buyer", "don't go over 230", 23_000, None),
+        ("buyer", "never pay more than two thirty", 23_000, None),
+        ("buyer", "don't offer more than 230", 23_000, None),
+        ("seller", "don't go below 200", 20_000, None),
+        ("seller", "I won't take less than 200", 20_000, None),
+        ("buyer", "don't offer 200", None, None),
+        ("buyer", "I can't do 240", None, None),
+        ("buyer", "don't offer 200, offer 190", None, 19_000),
+        ("buyer", "offer 210", None, 21_000),
+    ],
+)
+def test_a_refused_amount_is_never_the_next_offer(role, text, limit, counter):
+    heard = by_rule(text, LISTING, role)
+    assert (heard.limit_minor, heard.counter_minor) == (limit, counter)
+
+
 async def test_broken_model_replies_fall_back_to_rules():
     for reply in ("not json", json.dumps({"wishes": "??"}), ""):
         heard = await Listener(fake_model(reply)).hear("offer 210", LISTING, "buyer")
@@ -238,6 +257,13 @@ async def test_lowering_a_limit_is_immediate():
     table = running_table()
     assert (await Coach(table, "buyer", Listener(offline())).hear("my max is 220")).resume
     assert table.mandates["buyer"].limit_minor == 22_000
+
+
+async def test_a_spoken_ceiling_is_not_offered_to_the_seller():
+    table = running_table(limit=24_000)
+    await Coach(table, "buyer", Listener(offline())).hear("don't go over 230")
+    assert table.mandates["buyer"].limit_minor == 23_000
+    assert table.plan().terms.price_minor < 23_000
 
 
 async def test_limit_cannot_pass_the_card_hold():
