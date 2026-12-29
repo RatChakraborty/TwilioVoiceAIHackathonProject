@@ -1,4 +1,5 @@
 import asyncio
+import time
 
 import httpx
 import pytest
@@ -88,6 +89,8 @@ def talk(socket, answers):
             return heard
         heard.append(message["token"])
         if answers and answers[0][0] in message["token"]:
+            # The room ignores a yes that comes sooner than a person could react.
+            time.sleep(10 * QUICK.reaction_seconds)
             socket.send_json({"type": "prompt", "voicePrompt": answers.pop(0)[1], "last": True})
 
 
