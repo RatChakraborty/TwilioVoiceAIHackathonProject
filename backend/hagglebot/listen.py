@@ -162,6 +162,11 @@ TELL = re.compile(
     r"(?: that)?\s+(?P<remark>.+)",
     re.IGNORECASE,
 )
+# Said before "tell them", these make it a secret: "don't tell them I'm in a hurry".
+SECRET = re.compile(
+    r"\b(?:don['’]?t|do not|never|not|can['’]?t|cannot|shouldn['’]?t|won['’]?t|without)\b[^,.;]*$",
+    re.IGNORECASE,
+)
 STYLES: dict[Style, re.Pattern] = {
     "tough": re.compile(
         r"\b(?:tough(?:er)?|hard(?:er)?|aggressive|firm(?:er)?|ruthless|strict)\b", re.IGNORECASE
@@ -269,7 +274,8 @@ def by_rule(text: str, listing: Listing, role: Role, focus: str | None = None) -
     if not amounts(text) and not heard.hold:
         heard.nudge = next((n for n, p in NUDGES.items() if p.search(text)), None)
         heard.repeat = bool(REPEAT.search(text))
-    if (told := TELL.search(text)) and not amounts(told["remark"]):
+    told = TELL.search(text)
+    if told and not keeps_secret(text) and not amounts(told["remark"]):
         heard.remark = _third_person(told["remark"].strip().rstrip("."))
     if NO.search(text):
         heard.answer = "no"
@@ -278,6 +284,12 @@ def by_rule(text: str, listing: Listing, role: Role, focus: str | None = None) -
     if text.strip().endswith("?"):
         heard.question = text.strip()[:240]
     return heard
+
+
+def keeps_secret(text: str) -> bool:
+    """True when the person asked their agent not to pass something on."""
+    told = TELL.search(text)
+    return bool(told and SECRET.search(text[: told.start()]))
 
 
 VERBS = "live|need|want|love|like|drive|work|know|think|collect|own|hope|play|study|teach"
@@ -387,6 +399,6 @@ class Listener:
         for wish in heard.wishes:
             if wish.worth_minor not in said:
                 wish.worth_minor = None
-        if amounts(heard.remark):
+        if amounts(heard.remark) or keeps_secret(text):
             heard.remark = ""
         return heard
