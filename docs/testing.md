@@ -351,7 +351,7 @@ The site must run without your laptop until February 16. These steps use Render,
 it runs a Dockerfile, supports websockets, never sleeps and has a disk.
 
 1. In Render, create a **Web Service** from the GitHub repository, on branch `hagglebot`. It finds the
-   `Dockerfile` by itself. Nobody has run a full Docker build yet, so watch the build log.
+   `Dockerfile` by itself. The `image` job on GitHub builds and starts the same image for each change.
 2. Choose a paid instance that doesn't sleep. A sleeping server makes a judge's call fail. Keep it to
    **one instance**.
 3. Add a disk mounted at `/data`.

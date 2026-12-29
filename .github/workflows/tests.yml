@@ -30,3 +30,20 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npm run build
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t hagglebot .
+      - name: Start it, load the page and restart with a saved deal
+        run: |
+          docker run -d --name hagglebot -p 8000:8000 hagglebot
+          curl -sSf --retry 20 --retry-delay 1 --retry-all-errors localhost:8000/api/config
+          curl -sSf localhost:8000/ | grep -q 'id="root"'
+          curl -sSf "localhost:8000$(curl -s localhost:8000/ | grep -o '/assets/[^"]*\.js')" -o /dev/null
+          token=$(curl -sSf localhost:8000/api/practice --json '{}' | jq -r .token)
+          docker restart hagglebot
+          curl -sSf --retry 20 --retry-delay 1 --retry-all-errors \
+            -H "Authorization: Bearer $token" localhost:8000/api/me | jq -e '.practice'
+      - if: failure()
+        run: docker logs hagglebot
