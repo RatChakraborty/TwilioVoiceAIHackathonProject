@@ -179,7 +179,7 @@ class Room:
     async def _introduce(self) -> None:
         direct = self.table.direct
         if direct is None:
-            await self._everyone("Here we go. Talk to me any time, and only I hear you.")
+            await self._everyone("Here we go. Speak up any time. Only I hear you.")
             return
         self.talker = Talker(self.table, direct, self.listener)
         agent = other(direct)

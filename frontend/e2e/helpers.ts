@@ -26,6 +26,12 @@ export async function sell(seller: Page): Promise<string> {
   return link;
 }
 
+/** The buyer opens the one-time link and lands on a page of their own. */
+export async function accept(buyer: Page, link: string) {
+  await buyer.goto(link);
+  await buyer.getByRole("button", { name: "Open my private page" }).click();
+}
+
 /** Both sides brief their agents in hands-off mode, and the agents close a deal. */
 export async function closeHandsOff(browser: Browser, payment: "test_card" | "none") {
   const [seller, buyer] = [await person(browser), await person(browser)];
@@ -33,7 +39,7 @@ export async function closeHandsOff(browser: Browser, payment: "test_card" | "no
   await seller.fill("[name=limit]", "180");
   await seller.getByText("Hands-off mode").click();
   await seller.getByText("Let my agent handle it").click();
-  await buyer.goto(link);
+  await accept(buyer, link);
   await buyer.fill("[name=limit]", "235");
   await buyer.selectOption("[name=payment]", payment);
   await buyer.getByText("Hands-off mode").click();

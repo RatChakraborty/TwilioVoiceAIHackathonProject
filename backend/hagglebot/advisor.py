@@ -86,7 +86,7 @@ class Briefing:
                 most = "most you'd pay" if self.role == "buyer" else "least you'd take"
                 return (
                     f"It's a {item}, for {dollars(self.listing.asking_minor)}. "
-                    f"What's the {most}, and what should I bring up? Your limit stays between us."
+                    f"What's the {most}, and what should I bring up?"
                 )
             if self.role == "buyer":
                 return (
@@ -112,7 +112,7 @@ class Briefing:
 
     def read_back(self) -> str:
         verb = "Up to" if self.role == "buyer" else "No less than"
-        lines = [f"{verb} {dollars(self.limit)}."]
+        lines = [f"{verb} {dollars(self.limit)}, just between us."]
         for issue in self.listing.issues:
             options = self.values[issue.id]
             gain = max(options.values()) - min(options.values())

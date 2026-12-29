@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { closeHandsOff, person, sell } from "./helpers";
+import { accept, closeHandsOff, person, sell } from "./helpers";
 
 test("two people listen in, one whispers, and both say yes", async ({ browser }) => {
   const [seller, buyer, screen] = [
@@ -12,7 +12,7 @@ test("two people listen in, one whispers, and both say yes", async ({ browser })
   await seller.fill("[name=limit]", "181.37");
   await seller.getByRole("button", { name: "Brief my agent" }).click();
   await seller.getByText("Pick up here").click();
-  await buyer.goto(link);
+  await accept(buyer, link);
   await buyer.fill("[name=limit]", "236.41");
   await buyer.getByRole("button", { name: "Brief my agent" }).click();
   await expect(buyer.getByText("Your agent is briefed")).toBeVisible();

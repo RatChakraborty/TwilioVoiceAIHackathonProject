@@ -12,7 +12,7 @@ export default defineConfig({
   workers: 3,
   forbidOnly: true,
   reporter: "list",
-  use: { baseURL: `http://localhost:${PORT}`, trace: "retain-on-failure" },
+  use: { baseURL: `http://localhost:${PORT}`, actionTimeout: 20_000, trace: "retain-on-failure" },
   webServer: {
     command: `uv run uvicorn hagglebot.main:app --port ${PORT}`,
     cwd: "../backend",

@@ -1,9 +1,8 @@
 import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } from "react";
-import { type Role, type View, dollars } from "./api";
+import { type Role, type View, dollars, speaker } from "./api";
 
 const HEIGHT = 300;
 const PAD = { top: 28, right: 84, bottom: 34, left: 58 };
-const NAMES: Record<Role, string> = { buyer: "Buyer's agent", seller: "Seller's agent" };
 
 function ticks(low: number, high: number) {
   const rough = (high - low) / 4;
@@ -73,7 +72,7 @@ export function OfferChart({ view }: { view: View }) {
       <div className="legend">
         {(["buyer", "seller"] as Role[]).map((role) => (
           <span key={role}>
-            <i className={`dot ${role}`} /> {NAMES[role]}
+            <i className={`dot ${role}`} /> {speaker(view, role)}
           </span>
         ))}
         {limit !== undefined && (
@@ -174,7 +173,7 @@ export function OfferChart({ view }: { view: View }) {
         </svg>
         <p className="unseen" role="status">
           {shown &&
-            `Turn ${shown.turn}, ${NAMES[shown.role]}, ${dollars(shown.price)}. ${words(shown.move.terms?.options ?? {})}`}
+            `Turn ${shown.turn}, ${speaker(view, shown.role)}, ${dollars(shown.price)}. ${words(shown.move.terms?.options ?? {})}`}
         </p>
         {shown && (
           <div
@@ -187,7 +186,7 @@ export function OfferChart({ view }: { view: View }) {
           >
             <strong>{dollars(shown.price)}</strong>
             <span>
-              <i className={`dot ${shown.role}`} /> {NAMES[shown.role]}, turn {shown.turn}
+              <i className={`dot ${shown.role}`} /> {speaker(view, shown.role)}, turn {shown.turn}
             </span>
             <span>{words(shown.move.terms?.options ?? {})}</span>
           </div>
@@ -208,7 +207,7 @@ export function OfferChart({ view }: { view: View }) {
             {offers.map((o) => (
               <tr key={o.turn}>
                 <td>{o.turn}</td>
-                <td>{NAMES[o.role]}</td>
+                <td>{speaker(view, o.role)}</td>
                 <td>{dollars(o.price)}</td>
                 <td>{words(o.move.terms?.options ?? {})}</td>
               </tr>

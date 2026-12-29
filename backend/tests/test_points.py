@@ -101,9 +101,9 @@ def test_a_missing_point_goes_right_before_the_price():
 
 async def test_one_answer_gives_the_limit_the_points_and_the_secrets():
     brief = Briefing(LISTING, "buyer", Listener(model()), quick=True)
-    assert "$250" in brief.question() and "stays between us" in brief.question()
+    assert "$250" in brief.question()
     back = await brief.hear("up to two thirty, tell them I can pay cash tonight")
-    assert "$230" in back and "you can pay cash tonight" in back
+    assert "$230, just between us" in back and "you can pay cash tonight" in back
     back = await brief.hear("don't mention that")
     assert "keep quiet that you can pay cash" in back
     assert await brief.hear("yes") == ""

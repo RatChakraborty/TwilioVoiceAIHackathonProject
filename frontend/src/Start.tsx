@@ -5,11 +5,11 @@ export function Home({ config }: { config: Config }) {
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
-  const practice = async (sample: string) => {
+  const practice = async (sample: string, direct: boolean) => {
     setBusy(true);
     setProblem("");
     try {
-      const made = await call<{ token: string }>("/practice", { sample, email });
+      const made = await call<{ token: string }>("/practice", { sample, email, direct });
       location.hash = `#/me/${made.token}`;
     } catch (error) {
       setProblem((error as Error).message);
@@ -25,12 +25,13 @@ export function Home({ config }: { config: Config }) {
           You listen in.
         </h1>
         <p className="lead">
-          Tell your agent the most you'd pay. It calls the other side's agent, and you both hear
-          them bargain out loud. Speak up any time and only your own agent hears you.
+          Tell your agent the most you'd pay and what's on your side. It bargains out loud with the
+          other person, or with their agent, while you listen. Speak up any time and only your agent
+          hears you.
         </p>
         {config.phone_number && (
           <p className="dial">
-            Call <a href={`tel:${config.phone_number}`}>{config.phone_number}</a> and say “practice”.
+            Call <a href={`tel:${config.phone_number}`}>{config.phone_number}</a> and say “practice”, or say “challenge” to face the agent yourself.
           </p>
         )}
       </section>
@@ -44,9 +45,19 @@ export function Home({ config }: { config: Config }) {
               <span className="price">{dollars(item.asking_minor)}</span>
               <h3>{item.title}</h3>
               <p>{item.description}</p>
-              <button type="button" disabled={busy} onClick={() => practice(id)}>
-                Haggle for it
-              </button>
+              <div className="quick">
+                <button type="button" disabled={busy} onClick={() => practice(id, false)}>
+                  Send my agent
+                </button>
+                <button
+                  type="button"
+                  className="plain"
+                  disabled={busy}
+                  onClick={() => practice(id, true)}
+                >
+                  Haggle it myself
+                </button>
+              </div>
             </article>
           ))}
         </div>
@@ -62,19 +73,49 @@ export function Home({ config }: { config: Config }) {
         {problem && <p className="problem" role="alert">{problem}</p>}
       </section>
 
-      <section className="panel">
-        <h2>Or send your agent to three sellers at once</h2>
-        <p>It haggles for three couches together and brings you the best deal to approve.</p>
-        <a className="button" href="#/market">
-          Shop around
-        </a>
+      <section className="how">
+        <h2>How your agent knows what to argue</h2>
+        <dl>
+          <dt>You brief it first</dt>
+          <dd>
+            Before the haggle, it asks for your limit and for anything on your side. Answer out loud or
+            on your page: “Up to 230. I can pay cash tonight, but don't say I'm moving on Sunday.”
+          </dd>
+          <dt>It reads that back</dt>
+          <dd>
+            You hear what it will bring up and what it will keep quiet, and nothing starts until you say
+            that's right. If something sounds like a weak spot, it stays quiet unless you say otherwise.
+          </dd>
+          <dt>It argues one point at a time</dt>
+          <dd>
+            A reason to pay less or more goes with an offer, where it helps most. Your points win people
+            over. Only your limit and your choices set the price.
+          </dd>
+          <dt>It asks when it doesn't know</dt>
+          <dd>
+            If the other side wants to know something you never mentioned, your agent asks you in private
+            and passes on your answer. It doesn't guess.
+          </dd>
+        </dl>
+      </section>
+
+      <section className="how">
+        <h2>If the other person has no agent</h2>
+        <p>
+          <a href="#/new">List what you're selling</a> and send the link. They can brief an agent of
+          their own, or talk to yours directly, by phone or in the browser. Your agent tells them that
+          it's an AI and that you can hear them.
+        </p>
       </section>
 
       <section className="how">
         <h2>What keeps it fair</h2>
         <dl>
           <dt>Your limit stays private</dt>
-          <dd>The part that talks is never told your limit, so it can't let it slip.</dd>
+          <dd>
+            Your agent never says it, and it varies where it opens and where it stops, so its offers
+            don't point to the number. Someone who listens closely can still make a rough guess.
+          </dd>
           {config.private_whispers && (
             <>
               <dt>Your whispers stay here</dt>

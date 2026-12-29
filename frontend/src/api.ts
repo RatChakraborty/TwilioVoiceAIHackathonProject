@@ -34,6 +34,15 @@ export interface Move {
   role: Role;
   action: string;
   terms: Terms | null;
+  // The reason that came with the offer, in the words the agent was given.
+  remark: string;
+}
+export interface Line {
+  role: Role;
+  text: string;
+  turn: number;
+  // Said by a person who has no agent.
+  person?: boolean;
 }
 export interface View {
   deal_id: string;
@@ -43,6 +52,10 @@ export interface View {
   moves: Move[];
   max_turns: number;
   seated: Record<Role, boolean>;
+  // The side that does its own talking, without an agent.
+  direct: Role | null;
+  // 1 for the haggle that starts next, when every table is taken.
+  queue: number | null;
   connected: Record<Role, boolean>;
   names: Record<Role, string>;
   paused: boolean;
@@ -51,7 +64,7 @@ export interface View {
   mediated: boolean;
   terms: Terms | null;
   approvals: Partial<Record<Role, string>>;
-  lines: { role: Role; text: string; turn: number }[];
+  lines: Line[];
   payment: {
     status: string;
     provider: string;
@@ -61,7 +74,13 @@ export interface View {
     captured_minor?: number;
   } | null;
   mail: string | null;
-  mandate: { limit_minor: number; style: string; auto_close: boolean } | null;
+  mandate: {
+    limit_minor: number;
+    style: string;
+    auto_close: boolean;
+    say: string[];
+    keep: string[];
+  } | null;
   reveal: Record<string, number> | null;
   replay: { turn: number; text: string }[];
   handoff: {
@@ -97,6 +116,13 @@ export interface Config {
   private_whispers: boolean;
   samples: Record<string, Listing>;
 }
+
+/** What to call one side on this page. */
+export const speaker = (view: View, role: Role) => {
+  const name = role === "buyer" ? "Buyer" : "Seller";
+  if (view.direct !== role) return `${name}'s agent`;
+  return view.viewer === role ? "You" : name;
+};
 
 export const dollars = (minor: number) =>
   `$${(minor / 100).toLocaleString("en-US", {

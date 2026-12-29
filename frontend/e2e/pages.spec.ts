@@ -4,9 +4,16 @@ import { person, sell } from "./helpers";
 test("practice starts from the home page", async ({ browser }) => {
   const page = await person(browser);
   await page.goto("/");
-  await page.getByRole("button", { name: "Haggle for it" }).first().click();
+  await page.getByRole("button", { name: "Send my agent" }).first().click();
   await page.getByText("Pick up here").click();
   await expect(page.locator(".said").first()).toContainText("the most you'd pay");
+});
+
+test("the home page explains how an agent argues", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByText("How your agent knows what to argue")).toBeVisible();
+  await expect(page.getByText("If the other person has no agent")).toBeVisible();
+  await expect(page.getByText("Shop around")).toHaveCount(0);
 });
 
 test("shopping around ends in a deal, and fits a phone", async ({ browser }) => {
@@ -55,7 +62,7 @@ test("offers can be read without the chart", async ({ browser }) => {
   await page.getByText("Take the best deal").click();
   await page.getByText("Show offers as a table").click();
   expect(await page.locator(".chart tbody tr").count()).toBeGreaterThan(1);
-  await page.getByRole("img", { name: /offers\. Use the arrow keys/ }).focus();
+  await page.getByRole("application", { name: /offers\. Use the arrow keys/ }).focus();
   await page.keyboard.press("ArrowRight");
   await expect(page.locator(".tip")).toContainText("turn 1");
 });

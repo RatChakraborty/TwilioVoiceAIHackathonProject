@@ -13,8 +13,8 @@ from .table import TableError
 log = logging.getLogger(__name__)
 
 WELCOME = (
-    "Hi, I'm Hagglebot, an AI that haggles. Key in your code, say practice to send me after a couch, "
-    "or say challenge to take me on."
+    "Hi, I'm Hagglebot, an AI that haggles. Key in your code, say practice, "
+    "or say challenge to face me yourself."
 )
 BUSY = "Hi, this is Hagglebot. Every table is busy right now. Please call back in a few minutes."
 WHO_TALKS = (

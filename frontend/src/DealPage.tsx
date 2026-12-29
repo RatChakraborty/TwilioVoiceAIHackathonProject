@@ -1,6 +1,16 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { Finish, MODE, Replay } from "./After";
-import { type Config, type Role, type View, call, cents, claimed, dollars, useDeal } from "./api";
+import {
+  type Config,
+  type Role,
+  type View,
+  call,
+  cents,
+  claimed,
+  dollars,
+  speaker,
+  useDeal,
+} from "./api";
 import { OfferChart } from "./OfferChart";
 import { canListen, usePhone } from "./phone";
 import { Preferences, readValues, StyleField } from "./Preferences";
@@ -86,8 +96,9 @@ function Invitation({ view, token }: { view: View; token: string }) {
         Asking {dollars(view.listing.asking_minor)}. {view.listing.description}
       </p>
       <p>
-        You're invited to haggle for this as the buyer. Opening your page gives you a new link and
-        turns this one off, so the seller can't see your limit.
+        You're invited to haggle for this as the buyer. You can send an agent or do the talking
+        yourself. Opening your page gives you a new link and turns this one off, so the seller can't
+        see what you tell your agent.
       </p>
       {problem && <p className="problem" role="alert">{problem}</p>}
       <button type="button" disabled={busy} onClick={open}>
@@ -100,7 +111,9 @@ function Invitation({ view, token }: { view: View; token: string }) {
 
 function Progress({ view }: { view: View }) {
   const text: Record<string, string> = {
-    DRAFT: "Getting ready",
+    DRAFT: view.queue
+      ? `Every table is busy. You're number ${view.queue} in line`
+      : "Getting ready",
     NEGOTIATING: view.paused ? "Paused while someone talks to their agent" : "Haggling live",
     PROPOSED: "Waiting for both people to say yes",
     ACCEPTED: "Deal agreed",
@@ -117,13 +130,17 @@ function Progress({ view }: { view: View }) {
 
 function Waiting({ view, role }: { view: View; role: Role | null }) {
   const them = role && other(role);
-  let text = "The haggle starts when both people have briefed their agents.";
+  const alone = role !== null && view.direct === role;
+  let text = "The haggle starts when both people are ready.";
   if (role && them) {
-    if (view.payment?.status === "PENDING") text = "Finish the card page to start.";
+    if (view.queue) text = "Every table is busy right now. Stay on the line and yours starts by itself.";
+    else if (view.payment?.status === "PENDING") text = "Finish the card page to start.";
     else if (!view.connected[role] && !view.mandate?.auto_close)
-      text = "Your agent is briefed. Pick up the phone to start.";
-    else if (!view.seated[them]) text = `Your agent is ready. The ${them} is still getting set up.`;
-    else text = `Your agent is ready. Waiting for the ${them} to pick up.`;
+      text = alone
+        ? "You're doing the talking. Pick up the phone to start."
+        : "Your agent is briefed. Pick up the phone to start.";
+    else if (!view.seated[them]) text = `${alone ? "You're" : "Your agent is"} ready. The ${them} is still getting set up.`;
+    else text = `${alone ? "You're" : "Your agent is"} ready. Waiting for the ${them} to pick up.`;
   }
   return (
     <section className="panel">
@@ -138,9 +155,37 @@ function Waiting({ view, role }: { view: View; role: Role | null }) {
           Your private limit is {dollars(view.mandate.limit_minor)}. The other side never sees it.
         </p>
       )}
+      {role && view.mandate && <Points title="It will bring up" points={view.mandate.say} />}
+      {role && view.mandate && <Points title="It will keep quiet" points={view.mandate.keep} />}
+      {alone && (
+        <p className="quiet">
+          Their agent is an AI, and everything you say is part of the haggle. You'll hear the final terms
+          and say yes before anything is agreed.
+        </p>
+      )}
     </section>
   );
 }
+
+function Points({ title, points }: { title: string; points: string[] }) {
+  if (!points.length) return null;
+  return (
+    <div className="points">
+      <h3>{title}</h3>
+      <ul>
+        {points.map((point) => (
+          <li key={point}>{point}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+const rows = (text: string) =>
+  text
+    .split("\n")
+    .map((row) => row.trim())
+    .filter(Boolean);
 
 interface BriefProps {
   view: View;
@@ -161,6 +206,10 @@ function Brief({ view, role, token, config, onDone }: BriefProps) {
     const text = (name: string) => String(form.get(name) ?? "").trim();
     const limit = cents(text("limit"));
     if (limit === null || limit < 100) return setProblem("Enter your limit in dollars, such as 230.");
+    const say = rows(text("say"));
+    const keep = rows(text("keep"));
+    if (Math.max(say.length, keep.length) > 4)
+      return setProblem("Your agent can carry four points of each kind. Pick the strongest ones.");
     setBusy(true);
     setProblem("");
     try {
@@ -172,6 +221,8 @@ function Brief({ view, role, token, config, onDone }: BriefProps) {
           values: readValues(form, view.listing.issues),
           style: text("style"),
           auto_close: handsOff,
+          say,
+          keep,
           payment: buying && !view.practice ? text("payment") : "none",
         },
         token,
@@ -183,8 +234,25 @@ function Brief({ view, role, token, config, onDone }: BriefProps) {
       setBusy(false);
     }
   };
+  const talkMyself = async () => {
+    setBusy(true);
+    try {
+      onDone(await call<View>("/me/talk", {}, token));
+    } catch (error) {
+      setProblem((error as Error).message);
+      setBusy(false);
+    }
+  };
   return (
     <form className="panel" onSubmit={submit}>
+      {!view.direct && !view.practice && (
+        <div className="split">
+          <p>No agent? You can talk to the other side's agent yourself.</p>
+          <button type="button" className="plain" disabled={busy} onClick={talkMyself}>
+            I'll do the talking
+          </button>
+        </div>
+      )}
       <h2>Brief your agent</h2>
       <p className="quiet">
         Fill this in, or pick up the phone and answer out loud. The other side never sees it.
@@ -192,6 +260,37 @@ function Brief({ view, role, token, config, onDone }: BriefProps) {
       <label className="field">
         <span>{buying ? "The most you'd pay" : "The least you'd accept"}</span>
         <input name="limit" inputMode="decimal" required placeholder={buying ? "230" : "180"} />
+      </label>
+      <label className="field">
+        <span>What can it say to help your case?</span>
+        <textarea
+          name="say"
+          rows={2}
+          maxLength={640}
+          aria-describedby="say-hint"
+          placeholder={
+            buying
+              ? "I can pay cash tonight\nThere's a scratch on the left arm"
+              : "It was cleaned last month\nI paid $900 for it"
+          }
+        />
+        <small id="say-hint">
+          One per line. It brings them up one at a time, with the offer where they help most. They persuade
+          people and never change your limit.
+        </small>
+      </label>
+      <label className="field">
+        <span>Anything it should keep to itself?</span>
+        <textarea
+          name="keep"
+          rows={2}
+          maxLength={640}
+          aria-describedby="keep-hint"
+          placeholder={buying ? "I need it before Sunday" : "I'm moving out on Sunday"}
+        />
+        <small id="keep-hint">
+          If they ask about this, your agent says that you'd rather keep it private.
+        </small>
       </label>
       <Preferences issues={view.listing.issues} />
       <StyleField />
@@ -240,15 +339,23 @@ function Transcript({ view, announce }: { view: View; announce: boolean }) {
   return (
     <ol
       className="transcript"
-      aria-label="What the agents said"
+      aria-label="What was said"
       aria-live={announce ? "polite" : "off"}
     >
-      {view.lines.map((line) => (
-        <li key={line.turn} className={line.role}>
-          <span>{line.role === "buyer" ? "Buyer's agent" : "Seller's agent"}</span>
-          <p>{line.text}</p>
-        </li>
-      ))}
+      {view.lines.map((line, i) => {
+        const point = view.moves[line.turn - 1]?.remark;
+        const mine = line.role === view.viewer && point && view.mandate?.say.includes(point);
+        return (
+          // Lines are only ever added at the end.
+          <li key={i} className={line.person ? `${line.role} person` : line.role}>
+            <span>
+              {speaker(view, line.role)}
+              {mine && !line.person && <b className="yours">Used your point</b>}
+            </span>
+            <p>{line.text}</p>
+          </li>
+        );
+      })}
     </ol>
   );
 }
@@ -315,6 +422,12 @@ function Handset({ view, token, config, phone }: HandsetProps) {
   const role = view.viewer as Role;
   const mine = role === "buyer" ? "en-US" : "en-GB";
   const live = phone.state === "on";
+  const alone = view.direct === role;
+  const who = (from: string) => {
+    if (from === "me") return alone ? "You" : "You, in private";
+    if (from === mine) return alone ? "Hagglebot" : "Your agent";
+    return view.direct === other(role) ? `The ${other(role)}` : "Their agent";
+  };
   const send = (words: string) => {
     phone.say(words);
     setText("");
@@ -323,7 +436,9 @@ function Handset({ view, token, config, phone }: HandsetProps) {
     view.asking
       ? ["Yes", "No thanks"]
       : view.status === "NEGOTIATING"
-        ? ["Hold firm", "Take that deal", "Walk away"]
+        ? alone
+          ? [role === "buyer" ? "That's too much" : "That's too low", "I'll take it"]
+          : ["Hold firm", "Take that deal", "Walk away"]
         : [];
   if (DONE.includes(view.status) && phone.state === "idle") return null;
   return (
@@ -339,7 +454,9 @@ function Handset({ view, token, config, phone }: HandsetProps) {
       <div className="screen" aria-live="polite" ref={(el) => void el?.scrollTo(0, el.scrollHeight)}>
         {phone.said.length === 0 && (
           <p className="quiet">
-            Pick up to hear both agents. Whatever you say here goes only to your own agent.
+            {alone
+              ? "Pick up and talk. You're speaking to the other side's agent, so it hears everything."
+              : "Pick up to listen in. Whatever you say here goes only to your own agent."}
           </p>
         )}
         {phone.said.map((line) => (
@@ -347,13 +464,7 @@ function Handset({ view, token, config, phone }: HandsetProps) {
             key={line.id}
             className={`said ${line.from === "me" ? "me" : line.from === "en-US" ? "buyer" : "seller"}`}
           >
-            <small>
-              {line.from === "me"
-                ? "You, in private"
-                : line.from === mine
-                  ? "Your agent"
-                  : "Their agent"}
-            </small>
+            <small>{who(line.from)}</small>
             {line.text}
           </p>
         ))}
@@ -379,8 +490,8 @@ function Handset({ view, token, config, phone }: HandsetProps) {
             <input
               value={text}
               onChange={(e) => setText(e.target.value)}
-              placeholder="Whisper to your agent"
-              aria-label="Whisper to your agent"
+              placeholder={alone ? "Say something to their agent" : "Whisper to your agent"}
+              aria-label={alone ? "Say something to their agent" : "Whisper to your agent"}
             />
             <button type="submit">Send</button>
           </form>
