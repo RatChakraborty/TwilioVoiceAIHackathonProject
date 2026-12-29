@@ -5,8 +5,10 @@ job and lets this finish on an ordinary processor.
 """
 
 import argparse
+import ctypes
 import json
 import math
+import os
 import random
 import time
 
@@ -22,8 +24,16 @@ parser.add_argument("--batch", type=int, default=32)
 parser.add_argument("--rate", type=float, default=1e-4)
 parser.add_argument("--epochs", type=float, default=1.0)
 parser.add_argument("--held", help="examples to score at the end, never trained on")
-parser.add_argument("--steps", type=int, default=0, help="stop after this many, to compare runs fairly")
+parser.add_argument(
+    "--steps", type=int, default=0, help="stop after this many, to compare runs fairly"
+)
 parser.add_argument("--minutes", type=float, default=0, help="stop cleanly after this long")
+parser.add_argument(
+    "--room", type=int, default=2_000, help="most tokens to work on at once, to limit memory"
+)
+parser.add_argument(
+    "--save-every", type=int, default=150, help="steps between saves; rerun to carry on"
+)
 args = parser.parse_args()
 
 random.seed(0)
@@ -31,7 +41,6 @@ torch.manual_seed(0)
 tokenizer = AutoTokenizer.from_pretrained(args.base)
 model = AutoModelForCausalLM.from_pretrained(args.base, dtype=torch.float32)
 end = tokenizer.convert_tokens_to_ids("<|im_end|>")
-
 
 
 def load(path):
@@ -75,7 +84,9 @@ def loss_of(batch):
         labels[i, len(ask) : len(whole)] = torch.tensor(code)
         mask[i, : len(whole)] = 1
     with torch.autocast("cpu", dtype=torch.bfloat16):
-        hidden = model.model(input_ids=tokens, attention_mask=mask, use_cache=False).last_hidden_state
+        hidden = model.model(
+            input_ids=tokens, attention_mask=mask, use_cache=False
+        ).last_hidden_state
         # Only the answer positions need scores over the whole vocabulary.
         targets = labels[:, 1:]
         wanted = targets != -100
@@ -83,10 +94,50 @@ def loss_of(batch):
     return torch.nn.functional.cross_entropy(scores.float(), targets[wanted])
 
 
-began, step, recent = time.time(), 0, []
-while step < total:
+def learn(batch):
+    """Add up the gradient of one batch in parts that fit in memory. The result is the same."""
+    width = max(len(a) + len(c) for a, c in batch)
+    size = max(1, args.room // width)
+    answers = sum(len(c) for _, c in batch)
+    whole = 0.0
+    for i in range(0, len(batch), size):
+        part = batch[i : i + size]
+        loss = loss_of(part) * (sum(len(c) for _, c in part) / answers)
+        loss.backward()
+        whole += loss.item()
+    return whole
+
+
+def give_back():
+    """Return freed memory to the system. Batches of many widths otherwise leave gaps that add up."""
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass  # Not Linux with glibc.
+
+
+saved = f"{args.out}.partial.pt"
+
+
+began, start, recent = time.time(), 0, []
+if os.path.exists(saved):
+    state = torch.load(saved, mmap=True)
+    if state["total"] != total:
+        raise SystemExit(f"{saved} is from a different run. Delete it to start again.")
+    with torch.no_grad():
+        for weight, kept in zip(weights, state["weights"], strict=True):
+            weight.copy_(kept)
+    optimizer.load_state_dict(state["optimizer"])
+    start = state["step"]
+    began -= state["minutes"] * 60
+    del state
+    print(f"carrying on from step {start}", flush=True)
+
+for step in range(total):
     if step % len(batches) == 0:
         random.shuffle(batches)
+    if step < start:
+        continue
     spent = (time.time() - began) / 60
     done = max(step / total, spent / args.minutes if args.minutes else 0)
     if done >= 1:
@@ -94,16 +145,23 @@ while step < total:
     rate = args.rate * min(1, (step + 1) / 30) * (0.05 + 0.95 * (1 + math.cos(math.pi * done)) / 2)
     for group in optimizer.param_groups:
         group["lr"] = rate
-    loss = loss_of([rows[i] for i in batches[step % len(batches)]])
-    loss.backward()
+    recent.append(learn([rows[i] for i in batches[step % len(batches)]]))
     torch.nn.utils.clip_grad_norm_(weights, 1.0)
     optimizer.step()
     optimizer.zero_grad(set_to_none=True)
-    recent.append(loss.item())
-    step += 1
-    if step % 10 == 0:
-        print(f"step {step}/{total} loss {sum(recent) / len(recent):.4f} {spent:.1f} min", flush=True)
+    if (step + 1) % 10 == 0:
+        print(
+            f"step {step + 1}/{total} loss {sum(recent) / len(recent):.4f} {spent:.1f} min",
+            flush=True,
+        )
         recent = []
+        give_back()
+    if (step + 1) % args.save_every == 0:
+        state = {"step": step + 1, "total": total, "minutes": (time.time() - began) / 60}
+        torch.save(
+            {**state, "weights": weights, "optimizer": optimizer.state_dict()}, f"{saved}.new"
+        )
+        os.replace(f"{saved}.new", saved)
 
 model.eval()
 with torch.no_grad():
@@ -113,3 +171,5 @@ with torch.no_grad():
         print(f"held-out {name}: loss {sum(checks) / len(checks):.4f}")
 model.to(torch.bfloat16).save_pretrained(args.out)
 tokenizer.save_pretrained(args.out)
+if os.path.exists(saved):
+    os.remove(saved)

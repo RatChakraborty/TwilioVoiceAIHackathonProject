@@ -31,6 +31,8 @@ It takes about five hours on four processor cores with 15 GB of memory, without 
    break a rule are thrown out, then three critics with different priorities vote.
 4. **Public conversations** (`outside.py`) prepares two public datasets for a comparison run.
 5. **Training** (`mix.py`, `train.py`) teaches listening first and then all four jobs together.
+   It saves its progress as it goes. If it stops, run the same command again and it carries on. Allow
+   about 11 GB of memory.
 6. **Scoring** uses `python -m hagglebot.exam` for listening and `check.py` for lines and tactics.
 
 ## Public data
