@@ -212,6 +212,16 @@ async def test_an_early_yes_does_not_count():
     assert any("Do you accept" in line for line in buyer.lines)
 
 
+@pytest.mark.parametrize("unclear", ["is that the right price?", "should I take it?", "not sure"])
+async def test_an_unclear_answer_is_asked_again(unclear):
+    buyer = Phone("buyer")
+    buyer.when("Do you accept", unclear)
+    buyer.when("yes or a no", "yes")
+    table = await finish(build(buyer, simulated=["seller"]))
+    assert table.status == "ACCEPTED"
+    assert any("Is that a yes or a no" in line for line in buyer.lines)
+
+
 async def test_a_yes_that_comes_too_fast_gets_a_reply():
     buyer = Phone("buyer")
     room = build(buyer, simulated=["seller"])

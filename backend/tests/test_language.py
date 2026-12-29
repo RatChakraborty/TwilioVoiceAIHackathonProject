@@ -177,6 +177,33 @@ async def test_broken_model_replies_fall_back_to_rules():
         assert heard.counter_minor == 21_000
 
 
+@pytest.mark.parametrize(
+    "text, answer",
+    [
+        ("yes, no problem", "yes"),
+        ("sure, why not", "yes"),
+        ("yeah, is that with delivery?", "yes"),
+        ("no, is that the best you can do?", "no"),
+        ("no thanks", "no"),
+        ("I don't want it", "no"),
+        ("is that the right price?", None),
+        ("what was the deal again", None),
+        ("is that okay with the seller?", None),
+        ("should I take it?", None),
+        ("I'm not sure", None),
+        ("I don't know", None),
+        ("hold on a second", None),
+    ],
+)
+def test_only_a_clear_answer_counts(text, answer):
+    heard = by_rule(text, LISTING, "buyer", "confirm")
+    assert heard.answer == answer and not heard.accept
+
+
+def test_asking_the_agent_to_take_it_still_works():
+    assert by_rule("can you take it?", LISTING, "buyer").accept
+
+
 async def brief(*lines, role="buyer", quick=False):
     briefing = Briefing(LISTING, role, Listener(offline()), quick)
     replies = [await briefing.hear(line) for line in lines]

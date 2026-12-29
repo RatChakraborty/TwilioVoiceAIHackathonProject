@@ -80,6 +80,21 @@ YES = re.compile(
 NO = re.compile(
     r"\b(?:no|nope|nah|not|don't|do not|wrong|incorrect|never|cancel|stop)\b", re.IGNORECASE
 )
+# These hold a "no" or a "not" that isn't an answer.
+REASSURE = re.compile(
+    r"\b(?:no problem|not a problem|no worries|why not|no doubt|don't mind)\b", re.IGNORECASE
+)
+UNSURE = re.compile(
+    r"\b(?:not (?:really )?(?:sure|certain)|unsure|don't know|no idea|maybe|let me think|hold on|"
+    r"(?:one|a|just a) (?:sec|second|moment|minute))\b",
+    re.IGNORECASE,
+)
+ASKING = re.compile(
+    r"^\W*(?:(?:is|are|was|what|what's|how|why|when|where|which|who|does|did|do i|should i)\b|"
+    r"(?!(?:can|could|will|would) you\b).*\?\s*$)",
+    re.IGNORECASE,
+)
+PLAIN = re.compile(r"\W*(?:(?P<yes>yes|yeah|yep|yup)|no|nope|nah)\b", re.IGNORECASE)
 ACCEPT = re.compile(
     r"\b(?:take (?:it|that|the deal|the offer)|accept(?: (?:it|that|the deal|the offer))?|"
     r"say yes|close it|grab it)\b",
@@ -256,10 +271,9 @@ def by_rule(text: str, listing: Listing, role: Role, focus: str | None = None) -
         heard.repeat = bool(REPEAT.search(text))
     if (told := TELL.search(text)) and not amounts(told["remark"]):
         heard.remark = _third_person(told["remark"].strip().rstrip("."))
-    if NO.search(text):
-        heard.answer = "no"
-    elif YES.search(text):
-        heard.answer = "yes"
+    heard.answer = _answer(text, focus)
+    if ASKING.search(text):
+        heard.accept = False  # "Should I take it?" is a question for the agent.
     if text.strip().endswith("?"):
         heard.question = text.strip()[:240]
     return heard
@@ -285,6 +299,21 @@ def _third_person(remark: str) -> str:
         rf"\b(?:{pattern})\b", lambda m: swaps[m.group().lower()], remark, flags=re.IGNORECASE
     )
     return (text[:1].upper() + text[1:])[:240]
+
+
+def _answer(text: str, focus: str | None) -> Literal["yes", "no"] | None:
+    """A yes or no. None means it wasn't clear, and the agent asks again."""
+    if focus in (None, "confirm"):
+        text = REASSURE.sub(" ", text)
+        if UNSURE.search(text):
+            return None
+        if ASKING.search(text):
+            # "Is that the right price?" holds a yes word, so only a plain yes or no counts.
+            plain = PLAIN.match(text)
+            return ("yes" if plain["yes"] else "no") if plain else None
+    if NO.search(text):
+        return "no"
+    return "yes" if YES.search(text) else None
 
 
 class Listener:
