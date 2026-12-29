@@ -199,6 +199,13 @@ async def test_a_no_ends_without_a_deal():
     assert "nobody was charged" in buyer.lines[-1]
 
 
+async def test_a_refusal_at_the_final_question_is_not_a_yes():
+    buyer = Phone("buyer")
+    buyer.when("Do you accept", "I can't accept that")
+    room = build(buyer, simulated=["seller"])
+    assert (await finish(room)).status != "ACCEPTED"
+
+
 async def test_an_early_yes_does_not_count():
     buyer = Phone("buyer", 0.02)
     room = build(buyer, simulated=["seller"])
