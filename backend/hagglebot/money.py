@@ -40,6 +40,7 @@ TENS = {
     )
 }
 SCALES = {"hundred": 100, "thousand": 1000, "grand": 1000}
+COUPLE = re.compile(r"\bcouple(?:\s+of)?\s+$", re.IGNORECASE)
 WORDS = {*UNITS, *TENS, *SCALES}
 
 DIGITS = re.compile(
@@ -55,16 +56,17 @@ NOT_MONEY = re.compile(
 
 
 def words_to_number(tokens: list[str]) -> int | None:
-    """Convert number words. "two thirty" and "two fifty" are read as 230 and 250."""
+    """Convert number words. "two thirty" is read as 230 and "twelve fifty" as 1250."""
     if not tokens or tokens[0] in ("hundred", "thousand", "grand"):
         tokens = ["one", *tokens]
     total, current = 0, 0
     for index, token in enumerate(tokens):
-        if token in UNITS:
-            current += UNITS[token]
-        elif token in TENS:
-            spoken_short = 0 < current < 10 and not any(t in SCALES for t in tokens[:index])
-            current = current * 100 + TENS[token] if spoken_short else current + TENS[token]
+        if token in UNITS or token in TENS:
+            value = UNITS.get(token) or TENS.get(token, 0)
+            # A small number right before a two-digit one stands for hundreds.
+            before = UNITS.get(tokens[index - 1], 0) if index else 0
+            spoken_short = 0 < before < 20 and value >= 10 and not (before >= 10 and token in UNITS)
+            current = current * 100 + value if spoken_short else current + value
         elif token == "hundred":
             current = max(1, current) * 100
         else:
@@ -95,6 +97,8 @@ def amounts(text: str) -> list[int]:
         if run:
             words = [r[0] for r in run if r[0] != "and"]
             value = words_to_number(words)
+            if words[0] in SCALES and COUPLE.search(text[: run[0][1]]):
+                value *= 2
             # A lone small word such as "one" is almost never a price.
             big_enough = value >= 20 or token[0] in ("dollar", "dollars", "bucks")
             if big_enough and not NOT_MONEY.match(text[run[-1][2] :]):
