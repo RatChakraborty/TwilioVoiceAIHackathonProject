@@ -102,7 +102,9 @@ WALK = re.compile(
     re.IGNORECASE,
 )
 HOLD = re.compile(
-    r"\b(?:hold (?:firm|steady|the line)|stand firm|stay (?:there|put|at)|don't (?:budge|move|go (?:any )?(?:higher|lower)))",
+    r"\b(?:hold (?:firm|steady|the line)|stand firm|stay (?:there|put|at)|don't (?:budge|move)|"
+    r"(?:don't|do not|can't|cannot|won't|never) (?:go|offer|pay|give(?: them)?)(?: any| them any)? "
+    r"(?:higher|lower|more|less)\b(?! than))",
     re.IGNORECASE,
 )
 LESS = r"(?:lower|down|less|cheaper)"
@@ -224,9 +226,10 @@ def wishes_by_rule(text: str, listing: Listing, focus: str | None = None) -> lis
 
 def by_rule(text: str, listing: Listing, role: Role, focus: str | None = None) -> Heard:
     heard = Heard()
+    text = text.replace("\u2019", "'")  # Phone keyboards type a curly apostrophe in "don't".
     money = amounts(text)
     heard.accept = bool(ACCEPT.search(text)) and not re.search(
-        r"\b(?:don't|do not|not)\b", text, re.IGNORECASE
+        r"\b(?:don't|do not|not|can't|cannot|won't|wouldn't|couldn't|never)\b", text, re.IGNORECASE
     )
     heard.walk = bool(WALK.search(text))
     heard.hold = bool(HOLD.search(text))

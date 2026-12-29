@@ -137,6 +137,12 @@ async def test_remark_with_private_words_is_dropped():
     [
         ("take it", {"accept": True}),
         ("don't take it", {"accept": False}),
+        ("I can't accept that", {"accept": False}),
+        ("I won't take that", {"accept": False}),
+        ("I'd never accept that", {"accept": False}),
+        ("don\u2019t take it", {"accept": False}),
+        ("I can't go any higher", {"hold": True, "nudge": None}),
+        ("don't offer more", {"hold": True, "nudge": None}),
         ("offer two hundred", {"counter_minor": 20_000}),
         ("you can go up to two forty", {"limit_minor": 24_000}),
         ("hold firm", {"hold": True, "style": None}),
