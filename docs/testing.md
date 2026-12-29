@@ -83,6 +83,10 @@ cd frontend && npm ci && npm run build && cd ..
 cd backend && uv sync --extra test && uv run pytest -q && cd ..
 ```
 
+```bash
+cd frontend && npx playwright install chromium && npm run e2e && cd ..
+```
+
 5. Create your private settings file. Git ignores it.
 
 ```bash
@@ -271,19 +275,21 @@ Do one at a time, restarting the server and testing after each.
 
 ### Language model
 
-Our own small model runs inside the server, so there is no key and no account. You need the trained
-`.gguf` file, which is about 640 MB and is not in the repository. Ask Rat for it.
+Our own small model runs inside the server, so there is no key and no account.
 
 ```bash
 cd backend && uv sync --extra test --extra local
 ```
 
 The install compiles the engine, so it needs a C++ compiler and CMake and takes a few minutes. Then
-set the path in `.env` and restart the server:
+download the model, which is about 640 MB:
 
+```bash
+cd backend && uv run python -m hagglebot.get_model
 ```
-LOCAL_MODEL_PATH=/full/path/to/the/file.gguf
-```
+
+It prints a line that starts with `LOCAL_MODEL_PATH=`. Put that line in `.env` and restart the server.
+If it says that no model has been published yet, ask Rat for the file.
 
 The start page should now say **Your whispers stay here**. Check it before you call:
 
@@ -408,7 +414,7 @@ Copy this table into a new file, `docs/test-results.md`, and fill it in.
 If you changed code, run the checks again.
 
 ```bash
-cd backend && uv run ruff check . && uv run pytest -q && cd ../frontend && npm run build && cd ..
+cd backend && uv run ruff check . && uv run pytest -q && cd ../frontend && npm run build && npm run e2e && cd ..
 ```
 
 Look at what you're about to share. `.env` must not be listed, and no key, phone number or private link

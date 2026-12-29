@@ -123,4 +123,18 @@ heard on the wrong phone, a deal without two yeses, or a call that never ends. T
 cd backend && uv sync --extra test && uv run pytest -q
 ```
 
+```bash
+cd frontend && npm ci && npm run build && npx playwright install chromium && npm run e2e
+```
+
+The first command tests the server, the rules, payments and the training data. The second opens the
+real pages in a browser against a real server and plays whole deals. GitHub runs both on every push
+and fails if less than 90% of the server's code is tested.
+
+## The model on GitHub
+
+`backend/hagglebot/model.json` names one exact file on Hugging Face and its checksum. When it changes,
+GitHub downloads that file, runs the practice exam with minimum scores and rehearses whole calls. The
+`Dockerfile` builds with the same file. `model/publish.py` uploads a new model and updates the pin.
+
 MIT licensed.

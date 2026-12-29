@@ -26,3 +26,4 @@ python "$here/train.py" "$work/stage1" "$work/mixed.jsonl" "$work/stage2b" \
 python "$here/blend.py" "$work/stage2" "$work/stage2b" "$work/final"
 echo "Now convert $work/final with llama.cpp's convert_hf_to_gguf.py --outtype q8_0, then run"
 echo "LOCAL_MODEL_PATH=... python -m hagglebot.exam"
+echo "When the scores are good, upload it with: python $here/publish.py FILE.gguf OWNER/NAME"

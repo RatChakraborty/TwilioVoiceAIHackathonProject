@@ -31,7 +31,9 @@ cd backend && uv run python -m hagglebot.play
 cd backend && uv run python -m hagglebot.rehearse --calls 300
 cd backend && uv run uvicorn hagglebot.main:app --reload
 cd backend && LOCAL_MODEL_PATH=... uv run python -m hagglebot.exam --failures
+cd backend && uv run python -m hagglebot.get_model
 cd frontend && npm ci && npm run build
+cd frontend && npm run e2e
 ```
 
 `model/` holds the training pipeline. `--final` runs the exam that was kept back. Never tune training

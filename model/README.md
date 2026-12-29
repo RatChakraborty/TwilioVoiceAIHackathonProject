@@ -36,6 +36,10 @@ It takes about eight hours on four processor cores with 15 GB of memory, without
 6. **Averaging** (`blend.py`) takes the mean of two trained models. The final model averages one trained
    on the first set of lines and one trained on the larger set with the extra phrases.
 7. **Scoring** uses `python -m hagglebot.exam` for listening and `check.py` for lines and tactics.
+8. **Publishing** (`publish.py`) uploads the finished file to Hugging Face and writes its exact version
+   and checksum to `backend/hagglebot/model.json`. Once that change is on GitHub, the Model check
+   downloads the file, runs the practice exam with minimum scores and rehearses whole calls. Docker
+   builds with the same file.
 
 ## Results
 

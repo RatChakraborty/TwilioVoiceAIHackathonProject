@@ -7,7 +7,7 @@ Keep keys in `.env` or your host's settings. Never commit them or paste them int
 | Account | What to get | Where it goes |
 | --- | --- | --- |
 | Twilio | Upgraded account, one US number, Conversation Relay turned on | `TWILIO_*` |
-| Our own model | No account. The trained `.gguf` file, about 640 MB | `LOCAL_MODEL_PATH` |
+| Our own model | No account. `python -m hagglebot.get_model` downloads it, about 640 MB | `LOCAL_MODEL_PATH` |
 | Stripe | The **test** secret key, starting `sk_test_` | `STRIPE_SECRET_KEY` |
 | SendGrid | API key that can send mail, and one verified sender | `SENDGRID_API_KEY`, `MAIL_FROM` |
 
