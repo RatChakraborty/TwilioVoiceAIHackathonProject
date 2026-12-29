@@ -122,3 +122,20 @@ def read(code: str, text: str, listing: Listing) -> tuple[Heard, bool]:
         for (issue, option), wanted in wishes.items()
     ]
     return heard, tell
+
+
+def answer_prompt(title: str, facts: list[str], question: str) -> str:
+    """Which of these public facts answers the question? Nothing private is ever in the list."""
+    listed = "; ".join(
+        f"{c} {re.sub(r'[<>|;]', ' ', f)}" for c, f in zip(LETTERS, facts, strict=False)
+    )
+    asked = re.sub(r"[<>|\n]", " ", question).strip()
+    return (
+        "<|im_start|>user\n"
+        f"task: answer\nitem: {title}\nfacts: {listed or 'none'}\n"
+        f"question: {asked[:200]}<|im_end|>\n<|im_start|>assistant\n"
+    )
+
+
+def answer_grammar(facts: list[str]) -> str:
+    return f'root ::= "none" | [{LETTERS[: len(facts)]}]' if facts else 'root ::= "none"'

@@ -12,12 +12,14 @@ import time
 
 from .domain import Listing, Role
 from .listen import Heard
-from .shorthand import grammar, prompt, read
+from .shorthand import LETTERS, answer_grammar, answer_prompt, grammar, prompt, read
 
 log = logging.getLogger(__name__)
 # Below this the agent asks what was meant. On our practice exam most wrong actions fell below it and
 # few right answers did.
 SURE = 0.85
+# A wrong fact sounds foolish, and asking the client is always possible.
+FOUND = 0.7
 
 
 def watch(chances: list[float]):
@@ -114,6 +116,15 @@ class LocalModel:
 
     async def say(self, question: str, heat: float) -> str:
         return (await self._ask(question, longest=70, heat=heat))[0]
+
+    async def answer(self, title: str, facts: list[str], question: str) -> int | None:
+        """The number of the fact that answers a question, or None when it isn't sure of one."""
+        facts = facts[: len(LETTERS)]
+        code, sureness = await self._ask(
+            answer_prompt(title, facts, question), longest=3, rules=answer_grammar(facts)
+        )
+        known = len(code) == 1 and code in LETTERS[: len(facts)]
+        return LETTERS.index(code) if known and sureness >= FOUND else None
 
     async def pick(self, question: str, names: list[str]) -> str:
         """One of `names`. Anything else falls back to the first."""
