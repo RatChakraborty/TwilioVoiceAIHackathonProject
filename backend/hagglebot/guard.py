@@ -67,6 +67,17 @@ SPELLED = re.compile(
     re.IGNORECASE,
 )
 
+# Words that only fit the other side of the sale, such as a seller who offers to pay.
+US = r"\b(?:my client|we|i)(?:'d|'ll|'re|'m| is| are| would| will| can| could)?(?: \w+){0,3}?"
+WRONG_SIDE = {
+    "seller": re.compile(rf"{US} pay(?:ing)? \$|\bgo up to \$|\boffer to pay\b", re.IGNORECASE),
+    "buyer": re.compile(
+        rf"{US} (?:asking|sell(?:ing)?)(?: for)? |\blet it go for\b|\bcome down to \$"
+        r"|\bit can be yours\b",
+        re.IGNORECASE,
+    ),
+}
+
 
 def _cents(text: str) -> int:
     return round(float(text.replace(",", "")) * 100)
@@ -122,6 +133,8 @@ def check_speech(text: str, move: Move, public_text: str, max_chars: int = 320) 
         return "invented claim"
     if PRIVATE.search(text):
         return "private language"
+    if WRONG_SIDE[move.role].search(text):
+        return "wrong side"
     allowed = {t.price_minor for t in (move.terms, move.alternative) if t}
     said = {_cents(m) for m in MONEY.findall(text)}
     if not said <= allowed:

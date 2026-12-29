@@ -9,6 +9,7 @@ import logging
 import random
 import re
 from collections import deque
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from .domain import Listing, Move, Role, Style, Terms, describe_package, dollars
@@ -122,6 +123,7 @@ def public_text(listing: Listing, move: Move) -> str:
 
 
 MARKS = ("PRICE", "OTHER")
+SENTENCE = re.compile(r"(?<=[.!?])\s+")
 
 
 def local_prompt(
@@ -184,6 +186,13 @@ def check_line(line: str, listing: Listing, move: Move, history: list[Move]) -> 
     )
 
 
+def fresh(line: str, earlier: Sequence[str]) -> str:
+    """Leave out remarks already made on this call. A sentence with an amount always stays."""
+    said = {s.lower() for text in earlier for s in SENTENCE.split(text)}
+    kept = [s for s in SENTENCE.split(line) if "$" in s or s.lower() not in said]
+    return " ".join(kept) or line
+
+
 class Speaker:
     def __init__(self, model: Model, local: "LocalModel | None" = None):
         self.model, self.local = model, local
@@ -199,8 +208,21 @@ class Speaker:
         history: list[Move],
         they_said: str,
         seed: int = 0,
+        earlier: Sequence[str] = (),
     ) -> str:
-        """`history` is the table before this move."""
+        """`history` is the table before this move and `earlier` is every line of this call so far."""
+        line = await self._line(listing, move, style, history, they_said, seed)
+        return fresh(line, earlier)
+
+    async def _line(
+        self,
+        listing: Listing,
+        move: Move,
+        style: Style,
+        history: list[Move],
+        they_said: str,
+        seed: int,
+    ) -> str:
         public = public_text(listing, move)
         fallback = template(listing, move, style, history, seed)
         if check_speech(fallback, move, public):

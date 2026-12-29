@@ -77,9 +77,9 @@ def listing(rng: random.Random) -> Listing:
     return Listing(title=title, description=about, asking_minor=asking, issues=issues, facts=facts.split(";"))
 
 
-def haggles(rng: random.Random) -> Haggle:
+def haggles(rng: random.Random, item: Listing | None = None) -> Haggle:
     """One simulated haggle with enough variety in its moves to practise on."""
-    item, asking = listing(rng), 0
+    item = item or listing(rng)
     asking = item.asking_minor
 
     def values() -> dict:

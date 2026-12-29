@@ -8,11 +8,11 @@ from hagglebot.config import Settings
 from hagglebot.domain import Move, Terms
 from hagglebot.engine import Agent
 from hagglebot.evaluate import scenario
-from hagglebot.guard import check_move, check_options
+from hagglebot.guard import check_move, check_options, check_speech
 from hagglebot.llm import Model
 from hagglebot.local_model import LocalModel
 from hagglebot.samples import couch
-from hagglebot.speech import Speaker, check_line, fill, local_prompt
+from hagglebot.speech import Speaker, check_line, fill, fresh, local_prompt
 from hagglebot.strategy import Strategist, learn, prompt, shared_options
 from hagglebot.table import Table
 
@@ -153,3 +153,21 @@ def test_learning_and_what_the_tactician_sees():
     listing, buyer, _ = scenario(random.Random(1))
     asked = prompt(buyer, [], listing, ["steady", "small"])
     assert str(buyer.limit_minor) not in asked and "room: unknown" in asked
+
+
+def test_an_agent_never_talks_like_the_other_side():
+    asks = Move(role="seller", action="offer", terms=Terms(price_minor=47_000, options={}))
+    pays = asks.model_copy(update={"role": "buyer"})
+    for wrong in ("My client would pay $470.", "We could go up to $470."):
+        assert check_speech(wrong, asks, "") == "wrong side"
+        assert check_speech(wrong, pays, "") is None
+    for wrong in ("We're asking $470.", "We'd let it go for $470."):
+        assert check_speech(wrong, pays, "") == "wrong side"
+        assert check_speech(wrong, asks, "") is None
+    assert check_speech("Could you pay $470?", asks, "") is None
+
+
+def test_a_remark_is_not_repeated_on_one_call():
+    earlier = ["I appreciate the choice. How about $240?"]
+    assert fresh("I appreciate the choice. Meet us at $210.", earlier) == "Meet us at $210."
+    assert fresh("How about $240?", earlier) == "How about $240?"

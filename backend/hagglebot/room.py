@@ -190,6 +190,7 @@ class Room:
             list(self.table.history),
             said,
             self.table.seed,
+            [spoken["text"] for spoken in self.lines],
         )
         self.quality.writing.append(asyncio.get_running_loop().time() - began)
         return Prepared(revision, move, line)

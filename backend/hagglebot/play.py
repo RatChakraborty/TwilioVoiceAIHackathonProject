@@ -43,11 +43,12 @@ async def play(sample: str) -> None:
     coach = Coach(table, "buyer", listener)
 
     print("\nThe haggle begins. Enter keeps listening. Type to whisper to your agent.\n")
-    said = ""
+    lines = [""]
     while table.status == "NEGOTIATING":
         move = await strategist.next_move(table)
         style = table.mandates[move.role].style
-        said = await speaker.say(listing, move, style, table.history, said, table.seed)
+        said = await speaker.say(listing, move, style, table.history, lines[-1], table.seed, lines)
+        lines.append(said)
         table.commit(move)
         print(f"{move.role.upper():>7}: {said}")
         while table.status == "NEGOTIATING":
