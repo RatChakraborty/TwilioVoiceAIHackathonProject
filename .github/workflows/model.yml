@@ -1,0 +1,52 @@
+# Tests the trained model that model.json names, downloaded from Hugging Face.
+name: Model
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 13 * * 1"
+  pull_request:
+    paths: &paths
+      - .github/workflows/model.yml
+      - backend/hagglebot/**
+      - backend/uv.lock
+  push:
+    branches: [main, hagglebot]
+    paths: *paths
+permissions:
+  contents: read
+concurrency:
+  group: model-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  exam:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      LOCAL_MODEL_PATH: ${{ github.workspace }}/model.gguf
+      LOCAL_MODEL_THREADS: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - id: pin
+        run: echo "sha=$(jq -r .sha256 hagglebot/model.json)" >> "$GITHUB_OUTPUT"
+      - if: steps.pin.outputs.sha == ''
+        run: echo "::notice::No model has been published yet, so there is nothing to test."
+      - if: steps.pin.outputs.sha != ''
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/model.gguf
+          key: model-${{ steps.pin.outputs.sha }}
+      - name: Install the engine and download the model
+        if: steps.pin.outputs.sha != ''
+        run: |
+          uv sync --extra test --extra local
+          uv run python -m hagglebot.get_model "$LOCAL_MODEL_PATH"
+      - name: Practice exam
+        if: steps.pin.outputs.sha != ''
+        run: uv run python -m hagglebot.exam --failures --at-least 0.86 --unasked-at-most 0.07
+      - name: Whole calls with the model playing both sides
+        if: steps.pin.outputs.sha != ''
+        run: uv run python -m hagglebot.rehearse --model --calls 6 --chaos 0.3

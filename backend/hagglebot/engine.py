@@ -167,6 +167,59 @@ class Agent:
             role=self.role, action="offer", terms=plan, alternative=alternative, remark=remark
         )
 
+    def menu(self, history: list[Move], shared: dict[str, list[str]]) -> dict[str, Move]:
+        """Every tactic that is open right now, each already turned into a move inside the limits.
+
+        A strategist, such as a language model, may only pick a name from this list. "steady" is
+        what this engine would do on its own.
+        """
+        steady = self.decide(history, shared)
+        found = {"steady": steady}
+        mine = [m for m in history if m.role == self.role and m.action == "offer"]
+        theirs = [m for m in history if m.role != self.role and m.action == "offer"]
+        on_table = self._best_offer(theirs[-1] if theirs else None, shared)
+        if on_table and self.mandate.surplus(on_table) >= 0:
+            found["take"] = Move(role=self.role, action="accept", terms=on_table)
+        if steady.action == "walk":
+            return found
+        if steady.action == "accept":
+            # The engine is content, but asking once more may still pay off.
+            if self._may_hold(mine, shared):
+                found["hold"] = Move(role=self.role, action="offer", terms=mine[-1].terms)
+            return found
+
+        plan = steady.terms
+        if mine:
+            last = mine[-1].terms
+            if self._may_hold(mine, shared):
+                found["hold"] = Move(role=self.role, action="offer", terms=last)
+            start = last.price_minor if last.options == plan.options else None
+        else:
+            # Before the first offer, a smaller step means opening further away.
+            start = plan.price_minor * (0.88 if self.role == "buyer" else 1)
+        if start is not None:
+            for name, share in (("small", 0.4), ("big", 1.8)):
+                price = self._clamp(start + (plan.price_minor - start) * share, plan.options)
+                if mine:
+                    price = self._no_retreat(price, plan.options, mine[-1].terms)
+                terms = Terms(price_minor=price, options=plan.options)
+                if on_table and self._crosses(terms, on_table):
+                    continue  # "take" already covers it.
+                if terms != plan and terms not in [m.terms for m in found.values()]:
+                    found[name] = Move(role=self.role, action="offer", terms=terms)
+        return found
+
+    def _may_hold(self, mine: list[Move], shared: dict[str, list[str]]) -> bool:
+        """Repeating an offer once is pressure. Repeating it again is a dull call."""
+        if not mine or not self._stands(mine[-1].terms, shared):
+            return False
+        return len(mine) < 2 or mine[-1].terms != mine[-2].terms
+
+    def _stands(self, terms: Terms, shared: dict[str, list[str]]) -> bool:
+        """True if an earlier offer of ours could still be made today."""
+        allowed = all(o in shared.get(i, []) for i, o in terms.options.items())
+        return allowed and self.mandate.allows(terms.options) and self.mandate.surplus(terms) >= 0
+
     def _plan(
         self, mine: list[Move], choices: list[Package], model: OpponentModel, directive: Directive
     ) -> Terms:

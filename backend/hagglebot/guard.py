@@ -2,7 +2,7 @@
 
 import re
 
-from .domain import Listing, Mandate, Move, Terms
+from .domain import Issue, Listing, Mandate, Move, Terms, mentions, option_words
 
 
 class Blocked(Exception):
@@ -67,9 +67,79 @@ SPELLED = re.compile(
     re.IGNORECASE,
 )
 
+# Words that only fit the other side of the sale, such as a seller who offers to pay.
+US = r"\b(?:my client|we|i)(?:'d|'ll|'re|'m| is| are| would| will| can| could)?(?: \w+){0,3}?"
+WRONG_SIDE = {
+    "seller": re.compile(rf"{US} pay(?:ing)? \$|\bgo up to \$|\boffer to pay\b", re.IGNORECASE),
+    "buyer": re.compile(
+        rf"{US} (?:asking|sell(?:ing)?)(?: for)? |\blet it go for\b|\bcome down to \$"
+        r"|\bit can be yours\b",
+        re.IGNORECASE,
+    ),
+}
+
+# What state the item is in. The listing has to say the same thing first.
+CONDITION = [
+    re.compile(rf"\b(?:{words})\b", re.IGNORECASE)
+    for words in (
+        r"worn|wear and tear",
+        r"scratch\w*|scuff\w*",
+        r"dent(?:s|ed)?",
+        r"rust\w*",
+        r"crack(?:s|ed)",
+        r"broken|damaged|faulty",
+        r"torn|ripped|rips?",
+        r"stain\w*",
+        r"faded|fading",
+        r"wobbl\w+|squeak\w*",
+        r"sturdy",
+        r"(?:like|as good as|brand) new|(?:mint|perfect|great|excellent|good) condition|flawless",
+    )
+]
+# An agent that is leaving must not sound as if it accepts.
+TAKES_IT = re.compile(r"\b(?:take|accept|go with)\b[^.!?]*\b(?:price|offer|deal)\b", re.IGNORECASE)
+
 
 def _cents(text: str) -> int:
     return round(float(text.replace(",", "")) * 100)
+
+
+def _named(text: str, issue: Issue) -> set[str]:
+    """The options of one issue that a line mentions."""
+    text, named = text.lower(), set()
+    # Whole phrases go first, so that "no delivery" is not read as "delivery".
+    whole = sorted(
+        ((p.lower(), o.id) for o in issue.options for p in (o.phrase, o.label)),
+        key=lambda pair: -len(pair[0]),
+    )
+    for phrase, option in whole:
+        if re.search(rf"\b{re.escape(phrase)}\b", text):
+            named.add(option)
+            text = re.sub(rf"\b{re.escape(phrase)}\b", " ", text)
+    named |= {o.id for o in issue.options if mentions(text, option_words(o, issue))}
+    return named
+
+
+def check_options(text: str, move: Move, listing: Listing, before: Terms | None) -> str | None:
+    """Return why a line describes the wrong package, or None.
+
+    It may not name an option that is not in the move, and must name each one that is new.
+    """
+    offered = [t.options for t in (move.terms, move.alternative) if t]
+    if move.action == "walk" or not offered:
+        return None
+    for issue in listing.issues:
+        if len(issue.options) < 2:
+            continue
+        chosen = {o[issue.id] for o in offered}
+        named = _named(text, issue)
+        if named - chosen:
+            return "wrong option"
+        old = before.options.get(issue.id) if before else None
+        new = {c for c in chosen if c != old}
+        if new - named and (move.alternative or before is None or old not in chosen):
+            return "missing option"
+    return None
 
 
 def check_speech(text: str, move: Move, public_text: str, max_chars: int = 320) -> str | None:
@@ -84,6 +154,12 @@ def check_speech(text: str, move: Move, public_text: str, max_chars: int = 320) 
         return "invented claim"
     if PRIVATE.search(text):
         return "private language"
+    if any(c.search(text) and not c.search(public_text) for c in CONDITION):
+        return "invented condition"
+    if move.action == "walk" and TAKES_IT.search(text):
+        return "unclear walk"
+    if WRONG_SIDE[move.role].search(text):
+        return "wrong side"
     allowed = {t.price_minor for t in (move.terms, move.alternative) if t}
     said = {_cents(m) for m in MONEY.findall(text)}
     if not said <= allowed:

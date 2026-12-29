@@ -16,6 +16,7 @@ from .leg import Leg, Timing
 from .listen import Listener
 from .quality import Quality
 from .speech import Speaker
+from .strategy import Strategist
 from .table import Table, TableError
 
 log = logging.getLogger(__name__)
@@ -42,10 +43,12 @@ class Room:
         on_change: Callable[[dict], None] | None = None,
         settle: Callable[[], Awaitable[str]] | None = None,
         timing: Timing | None = None,
+        strategist: Strategist | None = None,
     ):
         self.table = table
         self.listener = listener
         self.speaker = speaker
+        self.strategist = strategist or Strategist()
         self.simulated = simulated or set()
         self.timing = timing or Timing()
         self.on_change = on_change or (lambda event: None)
@@ -177,8 +180,8 @@ class Room:
 
     async def _prepare(self) -> Prepared:
         revision = self.revision
-        move = self.table.plan()
         began = asyncio.get_running_loop().time()
+        move = await self.strategist.next_move(self.table)
         said = self.lines[-1]["text"] if self.lines else ""
         line = await self.speaker.say(
             self.table.listing,
@@ -187,6 +190,7 @@ class Room:
             list(self.table.history),
             said,
             self.table.seed,
+            [spoken["text"] for spoken in self.lines],
         )
         self.quality.writing.append(asyncio.get_running_loop().time() - began)
         return Prepared(revision, move, line)
