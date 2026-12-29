@@ -2,10 +2,11 @@
 
 Your agent haggles. You listen in.
 
-Two people each brief their own AI agent by phone. Then both hear the two agents bargain out loud on
-a live call. Speak up at any time and only your own agent hears you. When the agents settle, each
-person says yes to the same terms, the buyer's card is charged the agreed price, and one email
-arrives with the deal and the receipt. The seller is paid when the buyer has the item.
+You brief an AI agent by phone, and it bargains for you out loud on a live call while you listen. It can
+face the other person's agent, or the other person directly if they have none. Speak up at any time and only your own
+agent hears you. When a price is settled, each person says yes to the same terms, the buyer's card is
+charged, and one email arrives with the deal and the receipt. The seller is paid when the buyer has the
+item.
 
 Built for Track 1 of the Twilio Voice AI Hackathon.
 
@@ -30,21 +31,50 @@ To use real calls, our trained model, Stripe or email, copy `.env.example` to `.
 have, and add `--env-file ../.env` to the second command. [docs/setup.md](docs/setup.md) covers each
 account, and [docs/testing.md](docs/testing.md) is the step-by-step live test plan.
 
+## How your agent knows what to argue
+
+**Before the haggle, it asks you.** On the phone, one answer is enough: "Up to 230. Tell them I can pay cash
+tonight, but don't say I'm moving on Sunday." The page has a field for each part. Your agent sorts what you
+said into three kinds and reads them back before anything starts.
+
+| You tell it | What it does with that |
+| --- | --- |
+| Your limit | Code uses it to set prices. It is never spoken |
+| Points on your side | It says them out loud, one at a time, with an offer where they help most |
+| Things to keep quiet | If the other side asks, it says you'd rather keep that private |
+
+Something that sounds like a weak spot, such as a hurry to move out, stays private unless you say otherwise. It refuses a
+point that would give away your limit or that invents another buyer, and it tells you why.
+
+**During the haggle, it brings a point with an offer.** A buyer's agent might say "There's a scratch on the arm.
+How about $195?" Points persuade people. They never change a number, because only your limit and your choices
+set prices. Your own page marks each line that used one of your points.
+
+**When it's asked something it doesn't know, it asks you.** It says "Good question. Let me ask my client",
+asks you in private, and passes on your answer. If nobody knows, it says so.
+
+## Haggling with a person
+
+The other person can say "I'll do the talking" by phone or on their page. Your agent tells them that it's an
+AI and, if you're on the line, that you can hear them. It understands offers, questions, complaints and
+"what's the lowest you'd go?", which it won't answer. You hear them, and your whispers still go only to your agent.
+Whisper "ask them if they have a van" and it asks. Both of you still say yes to the same final terms.
+
 ## What it does
 
-- **Live haggle.** Both lines hear every sentence. The next one starts only when both have finished
-  the last.
+- **Live haggle.** Between two agents, both lines hear every sentence and stay in step. A person who
+  talks to an agent gets an answer straight away, and the listener's line catches up.
 - **Private whispers.** Say "hold firm", "offer two hundred" or "I can pick it up tonight". The
   haggle pauses, the other person is asked to hold, and your agent changes course.
 - **Trades as well as prices.** Agents swap things like pickup day and delivery for money.
 - **Hands-off mode.** Approve your limits once and your agent can close inside them without you.
 - **Your own terms.** Sellers can add up to two, such as "chair included" or "no chair".
-- **Shop around.** One agent haggles with three simulated sellers at once and brings back the best
-  deal for you to approve.
 - **From yes to handoff.** The buyer gets a four-digit code to give the seller at pickup, which
   releases the payout. A reported problem freezes the money until it is settled or refunded.
 - **Replay.** After a deal, see the moments that moved the price.
-- **Practice alone.** Call in, say "practice" and haggle against a simulated seller.
+- **Practice alone.** Call in and say "practice" to send your agent after a couch, or "challenge" to
+  haggle with the seller's agent yourself.
+- **A queue when it's busy.** Callers hear their place in line, and their haggle starts by itself.
 - **One email with the whole deal**, then a short one when it is handed over or refunded.
 
 ## Our own model
@@ -78,8 +108,13 @@ line should sound.
 
 The model never decides a number. Code prices every tactic before the model chooses one, and a guard
 checks the move against that person's limits. When the model picks a tactic or words a line, it isn't
-told the private limit, so it cannot reveal it. Its sentence is checked as well. A wrong amount, a rival
-buyer, a budget or a defect that isn't in the listing gets the line replaced.
+told the private limit. Its sentence is checked as well. A wrong amount, a rival
+buyer, a budget or a defect that nobody mentioned gets the line replaced.
+
+**What a careful listener can still guess.** Any pattern of offers says something about where it will stop, so
+each agent varies where it opens and where it settles. `python -m hagglebot.eavesdrop` plays a listener who knows how
+our engine works and guesses the limit from every offer. Its typical miss is about 3% of the asking price. It was
+1.6% before we added the variation, and it is 8 to 9% for someone who hears no offers.
 
 [docs/architecture.md](docs/architecture.md) explains how this works and what it does not cover.
 
@@ -91,8 +126,8 @@ see the same deals.
 | | Hagglebot | Fixed-step baseline |
 | --- | --- | --- |
 | Agreement when a deal is possible | 100% | 85.6% |
-| Share of the possible value captured | 98.3% | 74.9% |
-| Buyer's share of the gain | 54.4% | 16.3% |
+| Share of the possible value captured | 98.4% | 74.9% |
+| Buyer's share of the gain | 54.1% | 16.3% |
 | Deals made when none was possible | 0 | 0 |
 
 The baseline follows the strategy of the demo agents in
@@ -104,15 +139,19 @@ people.
 
 `python -m hagglebot.rehearse --calls 300` puts simulated people on both phones who interrupt, mumble,
 change their minds, hang up and call back. It checks every call for a crossed limit, a private reply
-heard on the wrong phone, a deal without two yeses, or a call that never ends. The test suite runs
-120 of these calls every time. Add `--model` to rehearse with the trained model.
+heard on the wrong phone, a deal without two yeses, or a call that never ends. With `--direct`, one of them has
+no agent and says unhelpful things to the other side's agent. The test suite runs
+160 of these calls every time. Add `--model` to rehearse with the trained model.
 
 ## Limits today
 
 - Payments run in test mode by default. Real charges need a live key and a separate switch, and
   [docs/setup.md](docs/setup.md) lists what to sort out first.
 - If a buyer reports a problem, the two people settle it themselves. Nobody reviews disputes.
-- Shopping around works with simulated sellers only.
+- The trained model answers one call at a time. A server with four cores holds about three haggles at once,
+  and the rest wait in a queue. [docs/setup.md](docs/setup.md) has the sizes.
+- The page at `#/market`, where one agent haggles with three sellers, is an experiment with simulated
+  sellers only and isn't linked from the site.
 - Live calls are held in one process, so run a single worker. A restart cancels haggles in progress
   and releases their holds.
 - Outbound calls reach US and Canadian numbers only.

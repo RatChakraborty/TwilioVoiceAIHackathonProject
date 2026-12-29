@@ -1,7 +1,7 @@
 # Hagglebot
 
-Two people's agents haggle over a live phone call. Each person hears the whole haggle and can
-coach their own agent privately. Entry for Track 1 of the Twilio Voice AI Hackathon.
+Two people's agents haggle over a live phone call, or one agent haggles with a person who has none. Each person
+hears the whole haggle and can coach their own agent privately. Entry for Track 1 of the Twilio Voice AI Hackathon.
 
 Hagglebot is built alongside PACT (`RatChakraborty/Pact-Agentic-Commerce`), not on top of it. It
 carries over PACT's principles and keeps compatible field names so the two can merge later.
@@ -15,7 +15,8 @@ carries over PACT's principles and keeps compatible field names so the two can m
 3. Every move passes `guard.check_move` before it is spoken or stored.
 4. A deal needs approval of the same version and digest from both sides. In hands-off mode the
    approval is the mandate that the person confirmed beforehand.
-5. Agents may bargain hard but may not invent facts, such as rival buyers.
+5. Agents may bargain hard but may not invent facts, such as rival buyers. They argue with what their person told them
+   to say, never with what they were told to keep, and points never change a price.
 6. Money is integer minor units (cents), never float.
 7. A deal is `PAID` only after the payment provider confirms the capture.
 8. Payments run in test mode unless `ENABLE_LIVE_PAYMENTS` is on and a live key is set. Both are
@@ -29,8 +30,12 @@ carries over PACT's principles and keeps compatible field names so the two can m
 cd backend && uv sync --extra test && uv run pytest -q
 cd backend && uv run python -m hagglebot.play
 cd backend && uv run python -m hagglebot.rehearse --calls 300
+cd backend && uv run python -m hagglebot.rehearse --calls 300 --direct
+cd backend && uv run python -m hagglebot.eavesdrop
 cd backend && uv run uvicorn hagglebot.main:app --reload
 cd backend && LOCAL_MODEL_PATH=... uv run python -m hagglebot.exam --failures
+cd backend && LOCAL_MODEL_PATH=... uv run python -m hagglebot.exam --spoken
+cd backend && LOCAL_MODEL_PATH=... uv run python -m hagglebot.exam --talk
 cd backend && uv run python -m hagglebot.get_model
 cd frontend && npm ci && npm run build
 cd frontend && npm run e2e

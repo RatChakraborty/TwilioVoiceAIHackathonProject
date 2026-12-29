@@ -34,6 +34,42 @@
 If the agents run out of turns, a neutral host proposes the fairest terms that both mandates allow.
 It announces them as a suggestion, and each person can still say no.
 
+## What an agent argues with
+
+`points.py` sorts each answer in the brief. A clause becomes something to say, something to keep, or an ordinary
+answer about price and terms. Claims about rival buyers and anything that hints at the limit are refused with a
+reason. Words that weaken a position, such as "I need it gone", are kept private unless the person says to
+use them. The same checks run on the web form.
+
+For each offer, `next_point` picks at most one unused point. It prefers one that supports the move: a flaw or
+cash for a buyer's offer, quality for a seller's. The point travels with the move as its `remark`, so the guard, the
+model and the checker all see it. If the model's sentence leaves it out, `weave` adds it before the
+price. Prices are chosen first and don't depend on points.
+
+`answers.py` handles questions. A question that touches something private gets "My client would rather keep
+that private". Otherwise it looks in the listing, the points and earlier answers. If nothing fits, the room asks the
+agent's own person privately, checks the reply and passes it on.
+
+## A person without an agent
+
+`Table.direct` names the side that does its own talking. That person has no limit on file, so there is nothing
+private to protect and no card hold. They pay after the deal. `talk.py` turns each sentence into one of three
+things: a move at the table, a question, or a reply that keeps the haggle going. Odd amounts and "I'm
+leaving" are confirmed first. Nobody can pay more than was asked by mistake.
+
+The person's moves pass the same guard as any other. The listing price counts as a seller's opening offer. An
+agent that faces a person uses 12 turns instead of 8, because people repeat themselves. Two people without agents don't need
+Hagglebot, so that is refused.
+
+The owner of the agent listens on the other phone. Their line plays through a queue of its own, so the conversation
+doesn't wait for it. Before the final question it catches up, and a yes from before that question never counts.
+
+## When every table is taken
+
+`Deals.queue` holds haggles that are ready to start. When one ends, the next that still has its people on the
+line begins. Callers hear their place. After 90 seconds they are asked to call back, and the brief is kept. When
+the queue is twice the number of tables, new callers are turned away politely at the greeting.
+
 ## Keeping two calls in step
 
 Twilio runs each call as a separate session, so the same sentence is sent to both. Twilio's speaker
@@ -95,6 +131,8 @@ look again, and the state always comes from Stripe's API.
 
 ## Several sellers at once
 
+This is an experiment at `#/market` and isn't linked from the site.
+
 `market.py` runs three tables in turn. When one seller agrees, the buyer's limit at the other tables
 tightens by what that deal already gains, so another seller has to beat it. The agent never mentions
 the other sellers. All of them stay open until the person picks one, and only one can be taken.
@@ -123,7 +161,9 @@ finished and how long the writing and whispers took. It holds no words or prices
 
 - Anyone holding a person's private link can act for that person.
 - The server's operator can read the limits in its database.
-- An opponent can learn something from a pattern of offers, as in any haggle.
+- An opponent can learn something from a pattern of offers. A listener who knows our engine typically
+  guesses a limit to within about 3% of the asking price, even though each agent varies where it opens and
+  settles. `eavesdrop.py` measures this, and a test fails if it gets easier.
 - The speech check uses rules. It catches amounts, budget talk, rival buyers and
   made-up defects, but a model could
   still phrase something misleading that no rule covers.

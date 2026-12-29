@@ -100,7 +100,7 @@ cp .env.example .env
 cd backend && uv run uvicorn hagglebot.main:app --port 8000 --env-file ../.env
 ```
 
-7. Open http://localhost:8000 in Chrome. Pick the couch, set a limit of 230, press **Brief my agent**,
+7. Open http://localhost:8000 in Chrome. Press **Send my agent** on the couch, set a limit of 230, press **Brief my agent**,
    then **Pick up here**. Listen to the haggle, type `hold firm` once, and say yes at the end.
 
 **You should see** both agents trade offers, the chart lines close in, and a deal page with a simulated
@@ -109,10 +109,10 @@ payment, a handoff code and a replay. If this fails, fix it before going on, bec
 - [ ] Automated tests pass
 - [ ] Browser haggle finishes
 
-Then press **Shop around** on the home page with a limit of 230. Three labelled simulated sellers should
-haggle side by side, and you can take one deal.
+Then press **Haggle it myself** on the couch and pick up. Offer 200, ask "does it have any stains?", and
+settle on a price. The seller's agent should answer from the listing.
 
-- [ ] Shop around finishes
+- [ ] Haggling it yourself finishes
 
 ## Part 3. Connect a real phone number (30 minutes)
 
@@ -158,11 +158,12 @@ failure, copy the log lines from that moment.
 
 ### Test 1. One caller
 
-Call the number. When it greets you, say "practice". Tell it your limit is two hundred and thirty
-dollars, answer its questions, and let the haggle run. Say yes when it asks.
+Call the number. When it greets you, say "practice". When it asks, say "Up to two thirty. Tell them I can pay
+cash tonight, but don't say I'm moving on Sunday." Let the haggle run and say yes when it asks.
 
-**Pass:** you hear the greeting within a few seconds, it understands your limit, the agents haggle, and
-the call ends by itself after the deal.
+**Pass:** you hear the greeting within a few seconds. It reads back your limit, the cash and what it will keep
+quiet. The first price comes within about 30 seconds of the greeting, not counting your own talking. Your agent mentions the
+cash and never the move. The call ends by itself after the deal.
 
 | What went wrong | What to do |
 | --- | --- |
@@ -259,6 +260,29 @@ After a two-phone deal, open the buyer's page, the seller's page and the view-on
 
 **Pass:** the seller's page and the view-only page never show the buyer's limit or the size of the card
 hold. The buyer's page never shows the seller's limit.
+
+### Test 10. A person without an agent
+
+1. Call, say "challenge", and haggle with the seller's agent yourself. Name a price, ask what condition it's in,
+   ask "what's the lowest you'd go?", stay silent once, and then settle.
+2. Make a deal from **Sell something**. In the seller's brief, add "I paid 900 for it" to what the agent can say and
+   "I'm moving on Sunday" to what it should keep. The seller calls in and listens.
+3. The buyer calls in with their code and says "I'll talk to them myself". They ask why it's for sale, then
+   something the listing doesn't cover, such as "do you have a dog?".
+
+**Pass:** the agent says it's an AI and that the seller can hear. It answers within about two seconds of the end of
+a sentence. It keeps the move private. For the dog, only the seller hears the question "What should I tell them?",
+and the buyer then hears the seller's answer. The seller hears the buyer's words read out in the other
+voice, a little later than they were said.
+
+**Write down** every sentence the agent misunderstood, as you said it and as the page shows it.
+
+### Test 11. A full house
+
+Set `MAX_LIVE_HAGGLES=1`, restart, and start two practice calls at once.
+
+**Pass:** the second caller hears "Every table is busy right now. Stay on the line, and you're next", and their
+haggle starts by itself when the first one ends. Remove the setting afterwards.
 
 ### Tuning by ear
 
@@ -402,6 +426,8 @@ Copy this table into a new file, `docs/test-results.md`, and fill it in.
 | 7. Dropped call | | |
 | 8. No, and silence | | |
 | 9. Private limits | | |
+| 10. A person without an agent | | |
+| 11. A full house | | |
 | Language model | | |
 | Stripe hold, charge and release | | |
 | Handoff, payout and refund | | |

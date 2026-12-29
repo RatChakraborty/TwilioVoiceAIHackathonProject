@@ -69,6 +69,22 @@ to start. Settle these first:
   for months after the seller was paid.
 - You have run a small deal of your own, a refund and a payout with a live card.
 
+## How many calls at once
+
+The trained model answers one call at a time, so the server limits how many haggles run together. The others
+wait in a queue and hear their place in it. By default it allows one fewer than the number of processor
+cores.
+
+| Server | Haggles at once | Memory |
+| --- | --- | --- |
+| 2 cores | 1 | 2 GB |
+| 4 cores | 3 | 2 GB |
+| 8 cores | 7, not measured | 4 GB |
+
+We measured four cores. With one or two haggles, every line came from the model. With four, about 8% fell back to
+written lines, and with six, 65% did. The calls keep working either way. Set `MAX_LIVE_HAGGLES` to choose your own number. For
+judging, use at least four cores.
+
 ## Costs and safety
 
 - Every caller is a separate Conversation Relay session, so a two-person haggle costs two.
