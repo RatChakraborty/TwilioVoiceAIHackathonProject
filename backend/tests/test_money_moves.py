@@ -104,6 +104,46 @@ async def test_hold_then_charge_only_the_deal_price():
     assert fake.captures == 1, "asking twice must not charge twice"
 
 
+@pytest.fixture
+def quick_retry(monkeypatch):
+    monkeypatch.setattr("hagglebot.payments.RETRY_SECONDS", 0)
+
+
+async def test_a_charge_whose_answer_got_lost_is_confirmed(quick_retry):
+    fake, keys = FakeStripe(), []
+
+    def flaky(request):
+        if not request.url.path.endswith("/capture"):
+            return fake(request)
+        keys.append(request.headers["idempotency-key"])
+        if len(keys) == 1:
+            fake(request)  # Stripe charges the card, then the connection drops.
+            raise httpx.ReadTimeout("lost", request=request)
+        # A repeated key gets the first answer again, as Stripe documents.
+        return fake.reply(fake.intents["pi_1"])
+
+    payments = stripe(flaky)
+    hold = await payments.capture(await payments.demo_hold("d", 23_000), 21_500, "k")
+    assert (hold.status, hold.captured_minor) == ("CAPTURED", 21_500)
+    assert keys == ["k", "k"] and fake.captures == 1
+
+
+async def test_retries_stop_after_one_and_need_a_key(quick_retry):
+    tries = []
+
+    def down(request):
+        tries.append(request.url.path)
+        raise httpx.ConnectError("down", request=request)
+
+    payments = stripe(down)
+    with pytest.raises(PaymentError):
+        await payments.demo_hold("d", 23_000)
+    assert len(tries) == 2
+    with pytest.raises(PaymentError):
+        await payments.release(Hold("stripe_test", "pi_1", 23_000, "HELD"))
+    assert len(tries) == 3, "a POST without a key is not repeated"
+
+
 async def test_card_page_is_confirmed_with_stripe_not_the_browser():
     fake = FakeStripe()
     payments = stripe(fake)

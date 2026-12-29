@@ -7,6 +7,7 @@ charge stays with the platform until the buyer has the item, and is then passed 
 Settings refuse a live Stripe key unless the owner turned live payments on.
 """
 
+import asyncio
 import hashlib
 import hmac
 import secrets
@@ -17,6 +18,7 @@ from typing import Protocol
 import httpx
 
 STRIPE = "https://api.stripe.com/v1"
+RETRY_SECONDS = 1.0
 
 
 class PaymentError(Exception):
@@ -129,12 +131,30 @@ class StripePayments:
         self.name = "stripe" if self.live else "stripe_test"
         self.client = httpx.AsyncClient(auth=(secret_key, ""), timeout=15, transport=transport)
 
+    async def _send(self, method: str, path: str, data: dict | None, headers: dict):
+        """Ask once more when the answer got lost, since Stripe may have done it already.
+
+        The same idempotency key makes that safe. A POST without a key is sent only once.
+        """
+        repeatable = method == "GET" or bool(headers)
+        for attempt in range(2):
+            last = attempt == 1 or not repeatable
+            try:
+                response = await self.client.request(
+                    method, f"{STRIPE}{path}", data=data, headers=headers
+                )
+                # 409 means the first request with this key is still running.
+                if last or response.status_code != 409:
+                    return response
+            except httpx.TransportError:
+                if last:
+                    raise
+            await asyncio.sleep(RETRY_SECONDS)
+
     async def _call(self, method: str, path: str, data: dict | None = None, key: str = "") -> dict:
         headers = {"Idempotency-Key": key} if key else {}
         try:
-            response = await self.client.request(
-                method, f"{STRIPE}{path}", data=data, headers=headers
-            )
+            response = await self._send(method, path, data, headers)
             body = response.json()
         except (httpx.HTTPError, ValueError) as error:
             raise PaymentError(f"Stripe is unreachable ({type(error).__name__})") from None
