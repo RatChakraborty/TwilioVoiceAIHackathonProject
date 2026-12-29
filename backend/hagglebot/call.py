@@ -16,6 +16,7 @@ WELCOME = (
     "Hi, I'm Hagglebot, an AI that haggles. Key in your code, say practice to send me after a couch, "
     "or say challenge to take me on."
 )
+BUSY = "Hi, this is Hagglebot. Every table is busy right now. Please call back in a few minutes."
 WHO_TALKS = (
     "I can haggle for you and keep your limit to myself, or you can talk to the other side's agent "
     "yourself. Which would you like?"
@@ -118,6 +119,10 @@ class Call:
             found = self.deals.by_token(ticket)
         elif self.browser:
             found = None
+        elif self.deals.full:
+            await self.leg.tell(BUSY)
+            await self.leg.hang_up()
+            return
         else:
             found = await self._lobby()
         if found is None:

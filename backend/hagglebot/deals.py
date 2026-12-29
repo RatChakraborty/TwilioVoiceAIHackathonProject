@@ -132,6 +132,10 @@ class Deals:
         # Set by the phone layer. Called when a hands-off person should hear the result.
         self.call_with_result: Callable | None = None
         self._tasks: set[asyncio.Task] = set()
+        # Haggles that are running, and the ones that are ready and wait for a free table.
+        self.live: set[str] = set()
+        self.queue: list[Deal] = []
+        self._waits: dict[str, asyncio.Task] = {}
 
     async def restore(self) -> None:
         """Reload deals after a restart. A haggle that was cut off is cancelled, not resumed."""
@@ -339,17 +343,94 @@ class Deals:
         return deal.room
 
     def maybe_start(self, deal: Deal) -> bool:
-        """Start once both sides are briefed and everyone who must be on the line is there."""
+        """Start once both sides are briefed and everyone who must be on the line is there.
+
+        When every table is taken the haggle queues, and the callers hear where they stand. Returns True if
+        it's running or queued.
+        """
         room = self.room(deal)
         waiting_for_card = deal.hold is not None and deal.hold.status == "PENDING"
         if deal.table.status != "DRAFT" or room.missing() or waiting_for_card:
             return room.task is not None
-        if deal.hold:
-            room.coaches["buyer"].cap = deal.hold.amount_minor
-        task = room.start()
+        if deal not in self.queue:
+            if len(self.live) < self.settings.tables and not self.queue:
+                self._start(deal)
+                return True
+            self.queue.append(deal)
+            self.changed(deal)
+        if room.open_legs:
+            # Someone who joins a haggle that's already waiting hears where it stands too.
+            if waiting := self._waits.get(deal.id):
+                waiting.cancel()
+            self._waits[deal.id] = asyncio.create_task(self._wait_for_table(deal))
+            self._keep(self._waits[deal.id])
+        return True
+
+    def _keep(self, task: asyncio.Task) -> None:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
-        return True
+
+    def _start(self, deal: Deal) -> None:
+        room = self.room(deal)
+        if deal.hold:
+            room.coaches["buyer"].cap = deal.hold.amount_minor
+        self.live.add(deal.id)
+        task = room.start()
+        self._keep(task)
+
+        def finished(_: asyncio.Task) -> None:
+            self.live.discard(deal.id)
+            self._next()
+
+        task.add_done_callback(finished)
+
+    def _next(self) -> None:
+        """Give free tables to whoever has waited longest and is still there."""
+        while self.queue and len(self.live) < self.settings.tables:
+            deal = self.queue.pop(0)
+            if deal.table.status == "DRAFT" and not self.room(deal).missing():
+                self._start(deal)
+        for deal in self.queue:
+            self.changed(deal)
+
+    def place(self, deal: Deal) -> int | None:
+        """1 for the haggle that starts next, or None if it isn't waiting."""
+        return self.queue.index(deal) + 1 if deal in self.queue else None
+
+    @property
+    def full(self) -> bool:
+        """True when a new caller would wait too long to be worth letting in."""
+        return len(self.queue) >= 2 * self.settings.tables
+
+    async def _wait_for_table(self, deal: Deal) -> None:
+        """Tell queued callers where they stand, and let them go kindly if it takes too long."""
+        room = self.room(deal)
+
+        async def tell(text: str) -> None:
+            await asyncio.gather(*(leg.tell(text) for leg in room.open_legs))
+
+        checks = 3
+        for _ in range(checks):
+            place = self.place(deal)
+            if place is None or not room.open_legs:
+                return  # It started, or nobody is holding a phone.
+            ahead = "1 haggle is" if place == 2 else f"{(place or 1) - 1} haggles are"
+            await tell(
+                "Every table is busy right now. Stay on the line, and you're next."
+                if place == 1
+                else f"Every table is busy right now. Stay on the line. {ahead} ahead of yours."
+            )
+            await asyncio.sleep(self.timing.queue_seconds / checks)
+        if self.place(deal) is None:
+            return
+        self.queue.remove(deal)
+        self.changed(deal)
+        await tell(
+            "Sorry, it's still busy. I've kept your brief, so call back in a few minutes and we'll "
+            "start right away."
+        )
+        for leg in room.open_legs:
+            await leg.hang_up()
 
     # Closing
 
@@ -573,6 +654,7 @@ class Deals:
         view = {
             **table.view(viewer),
             "practice": deal.practice,
+            "queue": self.place(deal),
             "names": {r: p.name for r, p in deal.people.items()},
             "connected": connected,
             "paused": bool(room and room.whispering),
@@ -609,6 +691,7 @@ class Deals:
         return reveal
 
     async def close(self) -> None:
+        self.queue.clear()
         for task in list(self._tasks):
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)

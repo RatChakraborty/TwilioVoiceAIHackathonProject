@@ -34,6 +34,9 @@ class Settings:
         default_factory=lambda: int(_env("LOCAL_MODEL_THREADS", "0") or 0)
     )
 
+    # How many haggles may run at once. Zero works it out from this server's size.
+    max_live_haggles: int = field(default_factory=lambda: int(_env("MAX_LIVE_HAGGLES", "0") or 0))
+
     twilio_account_sid: str = field(default_factory=lambda: _env("TWILIO_ACCOUNT_SID"))
     twilio_auth_token: str = field(default_factory=lambda: _env("TWILIO_AUTH_TOKEN"))
     twilio_number: str = field(default_factory=lambda: _env("TWILIO_PHONE_NUMBER"))
@@ -63,6 +66,17 @@ class Settings:
                 raise ValueError("live payments need STRIPE_WEBHOOK_SECRET")
         elif key and not key.startswith(("sk_test_", "rk_test_")):
             raise ValueError("STRIPE_SECRET_KEY is not a Stripe secret key")
+
+    @property
+    def tables(self) -> int:
+        """Haggles this server can run at once without the agents starting to pause.
+
+        The trained model answers one call at a time and wants about a processor core for each. The written
+        rules cost almost nothing.
+        """
+        if self.max_live_haggles > 0:
+            return self.max_live_haggles
+        return max(1, (os.cpu_count() or 1) - 1) if self.local_model_path else 50
 
     @property
     def llm_ready(self) -> bool:

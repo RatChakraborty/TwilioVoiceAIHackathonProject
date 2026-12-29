@@ -33,6 +33,8 @@ class Timing:
     rejoin_seconds: float = 45.0
     # How long someone who does their own talking may think before the agent speaks again.
     silence_seconds: float = 14.0
+    # How long callers wait for a free table before we ask them to call back.
+    queue_seconds: float = 90.0
 
 
 class Leg:
