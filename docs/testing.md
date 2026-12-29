@@ -201,7 +201,8 @@ less exact.
 ### Test 4. Two phones in step
 
 1. On the site, choose **Sell something**. List an oak desk at 250.
-2. Send the buyer's link to your second person. Open your own page too.
+2. Send the buyer's link to your second person, who presses **Open my private page**. Open your own page
+   too.
 3. Each of you fills in the brief. Use 180 as the seller's limit and 230 as the buyer's. Leave hands-off
    mode unticked.
 4. Each page shows a six-digit code. Both call the number and key in their own code.

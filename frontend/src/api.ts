@@ -72,7 +72,7 @@ export interface View {
     payout_minor?: number;
     fee_minor?: number;
   } | null;
-  me?: { name: string; email: string; code: string; payout_ready: boolean };
+  me?: { name: string; email: string; code: string; payout_ready: boolean; invited: boolean };
 }
 export interface Market {
   id: string;
@@ -126,6 +126,24 @@ export async function call<T>(path: string, body?: unknown, token = ""): Promise
   }
   return data as T;
 }
+
+/** The private link that replaced an invitation in this browser, so the old message still works. */
+export const claimed = {
+  get(invitation: string) {
+    try {
+      return localStorage.getItem(`claimed:${invitation}`) ?? invitation;
+    } catch {
+      return invitation;
+    }
+  },
+  set(invitation: string, token: string) {
+    try {
+      localStorage.setItem(`claimed:${invitation}`, token);
+    } catch {
+      // Storage can be turned off. The new link is in the address bar either way.
+    }
+  },
+};
 
 export const socketUrl = (path: string) =>
   `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${path}`;

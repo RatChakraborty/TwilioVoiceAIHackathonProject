@@ -123,7 +123,10 @@ export function NewDeal() {
     return (
       <section className="panel">
         <h1>Send this link to your buyer</h1>
-        <p>It opens their private page, so share it only with them.</p>
+        <p>
+          Share it only with them. It works once, and then they get a private link that you can't
+          open.
+        </p>
         <CopyLink link={link} />
         <a className="button" href={`#/me/${made.token}`}>
           Go to my page
