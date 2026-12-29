@@ -15,8 +15,9 @@ from .opponent import OpponentModel
 MAX_TURNS = 8
 # How late each style gives ground. Higher means it holds out for longer.
 PATIENCE = {"friendly": 1.15, "charming": 1.5, "tough": 2.3}
-# Agents stop short of the real limit, so a final offer does not give it away.
-MAX_CONCESSION = 0.86
+# How far from its opening toward the real limit an agent will go, as a share. Each haggle draws its own,
+# because a fixed share would let a listener work back from the offers to the limit.
+STOPS = (0.30, 0.90)
 # Share of a private preference that is passed on as a price change in a paired offer.
 PASS_THROUGH = 0.7
 
@@ -51,8 +52,9 @@ class Agent:
         self.own_turns = (max_turns + (1 if self.role == "seller" else 0)) // 2
         # Private randomness stops the other side from working backwards from the opening offer.
         rng = random.Random(seed)
-        self.anchor = rng.uniform(0.70, 0.79)
-        self.caution = rng.uniform(0.84, 0.93)
+        self.anchor = rng.uniform(0.70, 0.86)
+        self.caution = rng.uniform(0.72, 0.95)
+        self.stop = rng.uniform(*STOPS)
         self.pace = PATIENCE[mandate.style] * rng.uniform(0.9, 1.12)
         self.step = step_size(listing.asking_minor)
 
@@ -80,7 +82,7 @@ class Agent:
         opening = self._opening(package)
         reserve = self.mandate.reservation(package)
         progress = min(1.0, turn_index / max(1, self.own_turns - 1))
-        price = opening + (reserve - opening) * MAX_CONCESSION * progress**self.pace
+        price = opening + (reserve - opening) * self.stop * progress**self.pace
         if len(model.prices) >= 2:
             # Do not pay past the point where the other side probably already says yes.
             mean, spread = model.reservation()
