@@ -146,3 +146,30 @@ def _close(text: str, run: list, following: str, found: list[tuple[int, int]]) -
 
 def _follows_digit(text: str, start: int) -> bool:
     return bool(re.search(r"\d\s*$", text[:start]))
+
+
+# How speech recognition writes "two twenty five": as "$2.25", "2-25" or "2:25".
+SPLIT_UP = re.compile(
+    r"(?<![\d.,:-])\$?\s?([1-9]\d?)[.:-](\d\d)(?![\d.,:-]*\d)(?!\s*(?:am|pm|a\.m|p\.m|o'clock|%|miles|inch))",
+    re.IGNORECASE,
+)
+AT_TIME = re.compile(r"\b(?:at|by|around|after|before|until|till|from)\s*$", re.IGNORECASE)
+
+
+def rejoin(text: str, asking_minor: int) -> str:
+    """Put a price back together that speech recognition split. "$2.25" for a $250 couch means $225.
+
+    Only when the amount as written would be silly for this item and the joined one would not.
+    """
+
+    def fix(match: re.Match) -> str:
+        whole = int(match[1] + match[2])
+        silly = int(match[1]) * 100 < asking_minor * 0.15
+        sensible = asking_minor * 0.2 <= whole * 100 <= asking_minor * 3
+        timed = (
+            AT_TIME.search(text[: match.start()]) and "$" not in match[0] and "." not in match[0]
+        )
+        lead = " " if match[0][0].isspace() else ""
+        return f"{lead}${whole}" if silly and sensible and not timed else match[0]
+
+    return SPLIT_UP.sub(fix, text)

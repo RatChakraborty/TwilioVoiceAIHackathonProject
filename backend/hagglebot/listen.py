@@ -43,6 +43,8 @@ class Heard(BaseModel):
     nudge: Literal["lower", "higher", "middle"] | None = None
     repeat: bool = False
     remark: str = Field(default="", max_length=240)
+    # Something they want asked on the other side, such as "if it comes from a smoke-free home".
+    ask: str = Field(default="", max_length=200)
     question: str = Field(default="", max_length=240)
     # False when the local model hesitated, so the agent should ask before acting.
     sure: bool = True
@@ -141,7 +143,7 @@ NUDGES: dict[str, re.Pattern] = {
     ),
 }
 REPEAT = re.compile(
-    r"\b(?:say (?:that|it) again|repeat (?:that|it)|what did (?:they|he|she|you) say|come again|"
+    r"\b(?:say (?:that|it) again|what was that|didn't (?:hear|catch|get) (?:that|you|it)|pardon|repeat (?:that|it)|what did (?:they|he|she|you) say|come again|"
     r"where (?:are we|do we stand|are they)|didn't (?:catch|hear) (?:that|it)|what's (?:the|their) "
     r"(?:offer|price)|missed that)\b",
     re.IGNORECASE,
@@ -172,6 +174,12 @@ COUNTER = re.compile(
 TELL = re.compile(
     r"\b(?:tell|let) (?:them|him|her|the (?:buyer|seller|other (?:side|person)))(?: know)?"
     r"(?: that)?\s+(?P<remark>.+)",
+    re.IGNORECASE,
+)
+ASK = re.compile(
+    r"\b(?:ask|find out from) (?:them|him|her|the (?:buyer|seller|other (?:side|person)))\s+"
+    r"(?P<what>(?:if|whether|about|why|how|what|when|where|which|who)\b.+)"
+    r"|\bfind out\s+(?P<also>(?:if|whether|why|how|what|when|where|which|who)\b.+)",
     re.IGNORECASE,
 )
 # Said before "tell them", these make it a secret: "don't tell them I'm in a hurry".
@@ -274,7 +282,10 @@ def by_rule(text: str, listing: Listing, role: Role, focus: str | None = None) -
         heard.hands_off = False
     wish_money = {w.worth_minor for w in heard.wishes}
     money = [m for m in money if m not in wish_money]
-    if money and not heard.hold:
+    if focus == "offer":
+        # They are talking to the other side's agent, so any price they name is what they offer.
+        heard.counter_minor = money[-1] if money else None
+    elif money and not heard.hold:
         capped = PAST[role].search(text) or (LIMIT.search(text) and not COUNTER.search(text))
         if focus == "limit" or capped:
             heard.limit_minor = max(money) if role == "buyer" else min(money)
@@ -288,7 +299,10 @@ def by_rule(text: str, listing: Listing, role: Role, focus: str | None = None) -
         heard.repeat = bool(REPEAT.search(text))
     told = TELL.search(text)
     if told and not keeps_secret(text) and not amounts(told["remark"]):
-        heard.remark = _third_person(told["remark"].strip().rstrip("."))
+        heard.remark = third_person(told["remark"].strip().rstrip("."))
+    if (wonder := ASK.search(text)) and not (heard.wishes or amounts(text)):
+        heard.ask = third_person((wonder["what"] or wonder["also"]).strip(" .?!"))[:200]
+        heard.ask = heard.ask[:1].lower() + heard.ask[1:]
     heard.answer = _answer(text, focus)
     if ASKING.search(text):
         heard.accept = False  # "Should I take it?" is a question for the agent.
@@ -303,10 +317,14 @@ def keeps_secret(text: str) -> bool:
     return bool(told and SECRET.search(text[: told.start()]))
 
 
-VERBS = "live|need|want|love|like|drive|work|know|think|collect|own|hope|play|study|teach"
+VERBS = (
+    "live|need|want|love|like|drive|work|know|think|collect|own|hope|play|study|teach|pay|pick|plan|keep|take|"
+    "mind|prefer|use|clean|bring|come|run|get|see|look|buy|sell"
+)
 
 
-def _third_person(remark: str) -> str:
+def third_person(remark: str) -> str:
+    """What a person said about themselves, as their agent would say it to someone else."""
     remark = re.sub(
         rf"\bI ((?:really |just )?(?:{VERBS}))\b",
         lambda m: (
@@ -329,8 +347,11 @@ def _third_person(remark: str) -> str:
         "i have": "my client has",
         "i am": "my client is",
         "i": "my client",
-        "my": "their",
+        "my": "my client's",
+        "our": "my client's",
+        "mine": "my client's",
         "me": "my client",
+        "us": "my client",
         "we": "my client",
         "we're": "my client is",
     }
@@ -374,12 +395,20 @@ class Listener:
         if self.local and self.local.path:
             if not self.local.ready:
                 return rules
-            topics = {None: "nothing", "confirm": "yes or no", "limit": "limit", "style": "style"}
+            topics = {
+                None: "nothing",
+                "confirm": "yes or no",
+                "limit": "limit",
+                "style": "style",
+                "offer": "an offer",
+            }
             about = topics.get(focus) or listing.issue(focus).label
             found = await self.local.hear(text, listing, role, about)
             if not found:
                 return rules
             heard = self._merge(*found, rules, text)
+            if focus == "offer" and heard.empty:
+                heard = rules.model_copy(update={"sure": not (rules.accept or rules.walk)})
             if focus == "confirm" and not heard.sure:
                 heard.answer = None  # A doubtful yes or no is asked again.
             return heard
@@ -412,6 +441,8 @@ class Listener:
             heard.answer, heard.accept = None, False
         if tell:
             heard.remark = rules.remark
+        if heard.bare:
+            heard.ask = rules.ask
         heard.question = rules.question
         return heard
 

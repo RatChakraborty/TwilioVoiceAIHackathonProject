@@ -7,7 +7,7 @@ person accepts, and nothing ever loosens the limit. A buyer with a $230 limit ca
 
 import re
 from itertools import product
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -91,6 +91,12 @@ class Mandate(Strict):
     style: Style = "friendly"
     # Standing permission to close any deal inside this mandate without another yes.
     auto_close: bool = False
+    # Reasons the agent may give out loud, already worded the way it would say them.
+    say: list[Annotated[str, Field(max_length=200)]] = Field(default_factory=list, max_length=4)
+    # Things it must never bring up. Used only to know what to stay quiet about.
+    keep: list[Annotated[str, Field(max_length=200)]] = Field(default_factory=list, max_length=4)
+    # This person has no agent and does the talking. They have no limit here, only what they say.
+    direct: bool = False
 
     def allows(self, package: Package) -> bool:
         return set(package) == set(self.values) and all(
@@ -137,6 +143,17 @@ class Move(Strict):
         if self.alternative and self.action != "offer":
             raise ValueError("only an offer can carry an alternative")
         return self
+
+
+def speaks_for_self(listing: Listing, role: Role, name: str = "") -> Mandate:
+    """A seat for someone without an agent. Any price is theirs to name, and any option is open."""
+    return Mandate(
+        role=role,
+        name=name,
+        limit_minor=MAX_MINOR if role == "buyer" else 100,
+        values={i.id: {o.id: 0 for o in i.options} for i in listing.issues},
+        direct=True,
+    )
 
 
 def shared_options(listing: Listing, *mandates: Mandate) -> dict[str, list[str]]:

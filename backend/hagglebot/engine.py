@@ -246,11 +246,18 @@ class Agent:
         return Terms(price_minor=price, options=package)
 
     def _no_retreat(self, price: int, package: Package, last: Terms) -> int:
-        """Never make a same-package offer that is worse for them than the previous one."""
+        """Never go backwards. A different package may cost more or less, but only by what the change is
+        worth to our own person, so nobody hears an offer get worse for no reason."""
+        if not self.mandate.allows(last.options):
+            return price  # They have since ruled that package out.
+        change = self.mandate.reservation(package) - self.mandate.reservation(last.options)
+        bound = last.price_minor + change
         if package != last.options:
-            return price
+            # Round towards them, so that the step to a round number isn't a step back.
+            units = bound / self.step
+            bound = (math.ceil(units) if self.role == "buyer" else math.floor(units)) * self.step
         keep = max if self.role == "buyer" else min
-        return self._limit(keep(price, last.price_minor), package)
+        return self._limit(max(self.step, keep(price, bound)), package)
 
     def _limit(self, price: int, package: Package) -> int:
         reserve = self.mandate.reservation(package)

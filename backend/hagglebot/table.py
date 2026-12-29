@@ -14,6 +14,12 @@ from .domain import Listing, Mandate, Move, Role, Terms, other, shared_options
 from .engine import MAX_TURNS, Agent, Directive, mediate
 from .guard import Blocked, check_move, check_terms
 from .integrity import AuditLog, digest
+from .points import next_point
+
+# A person who does the talking gets more turns than an agent, and nobody splits the difference for them.
+LONG_TALK = 24
+# An agent facing a person gives ground over more turns than one facing another agent.
+PATIENT_TURNS = 12
 
 # DRAFT, NEGOTIATING, PROPOSED, ACCEPTED, PAID and CANCELLED match PACT's agreement states.
 Status = Literal["DRAFT", "NEGOTIATING", "PROPOSED", "ACCEPTED", "PAID", "NO_DEAL", "CANCELLED"]
@@ -48,6 +54,8 @@ class Table:
         self.mediated = False
         self.approvals: dict[Role, Approval] = {}
         self.audit = AuditLog()
+        # Points made between moves, such as in answer to a question.
+        self.spent: set[str] = set()
 
     # Setup
 
@@ -59,6 +67,9 @@ class Table:
     def check_seat(self, mandate: Mandate) -> None:
         if self.status != "DRAFT":
             raise TableError("the haggle has already started")
+        partner = self.mandates.get(other(mandate.role))
+        if mandate.direct and partner and partner.direct:
+            raise TableError("the other side is doing the talking, so this side needs an agent")
         self._check_mandate(mandate)
 
     def _check_mandate(self, mandate: Mandate) -> None:
@@ -74,17 +85,29 @@ class Table:
     def _install(self, mandate: Mandate) -> None:
         self.mandates[mandate.role] = mandate
         offset = 1 if mandate.role == "buyer" else 2
-        self.agents[mandate.role] = Agent(self.listing, mandate, self.seed + offset, self.max_turns)
+        turns = max(self.max_turns, PATIENT_TURNS) if self.direct else self.max_turns
+        self.agents[mandate.role] = Agent(self.listing, mandate, self.seed + offset, turns)
 
     def start(self) -> None:
         if self.status != "DRAFT" or len(self.mandates) != 2:
             raise TableError("both sides must be briefed before the haggle starts")
+        for mandate in list(self.mandates.values()):
+            self._install(mandate)  # Whoever sat down first didn't know who they'd be facing.
         self.status = "NEGOTIATING"
         self.audit.add("haggle_started", "host")
 
     @property
     def shared(self) -> dict[str, list[str]]:
         return shared_options(self.listing, *self.mandates.values())
+
+    @property
+    def direct(self) -> Role | None:
+        """The side whose person does the talking, if there is one."""
+        return next((r for r, m in self.mandates.items() if m.direct), None)
+
+    @property
+    def last_turn(self) -> int:
+        return max(self.max_turns, LONG_TALK) if self.direct else self.max_turns
 
     @property
     def turn(self) -> Role:
@@ -122,6 +145,12 @@ class Table:
             found.setdefault(name, move)
         return found
 
+    def argue(self, move: Move) -> Move:
+        """Give a move one of the reasons that this person told their agent about, if one fits."""
+        used = self.spent | {m.remark for m in self.history}
+        point = next_point(self.mandates[move.role], move, self.history, used)
+        return move.model_copy(update={"remark": point}) if point else move
+
     def commit(self, move: Move) -> None:
         if self.status != "NEGOTIATING":
             raise TableError("no haggle is running")
@@ -133,8 +162,8 @@ class Table:
             self._propose(move.terms)
         elif move.action == "walk":
             self._end("walked_away")
-        elif len(self.history) >= self.max_turns:
-            self._mediate()
+        elif len(self.history) >= self.last_turn:
+            self._end("out_of_turns") if self.direct else self._mediate()
 
     def _mediate(self) -> None:
         terms = mediate(
@@ -266,7 +295,8 @@ class Table:
             "terms_digest": self.terms_digest,
             "mediated": self.mediated,
             "approvals": {r: a.method for r, a in self.approvals.items()},
-            "mandate": mandate.model_dump() if mandate else None,
+            "mandate": mandate.model_dump() if mandate and not mandate.direct else None,
+            "direct": self.direct,
             "events": self.audit.visible(viewer),
         }
 

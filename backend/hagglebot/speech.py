@@ -13,8 +13,10 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from .domain import Listing, Move, Role, Style, Terms, describe_package, dollars
-from .guard import MONEY, check_options, check_speech
+from .guard import check_options, check_speech
 from .llm import Model, ModelUnavailable
+from .money import amounts
+from .points import carried, kind_of_reason
 
 if TYPE_CHECKING:
     from .local_model import LocalModel
@@ -93,7 +95,7 @@ def template(listing: Listing, move: Move, style: Style, history: list[Move], se
     openers = OPENERS[style][kind]
     # Step through the openers so nobody repeats a line, even when both agents share a style.
     opener = openers[(seed + len(history)) % len(openers)]
-    remark = f" {move.remark.rstrip('.')}." if move.remark else ""
+    remark = f" {move.remark.rstrip('.!')}." if move.remark else ""
     if move.action == "walk":
         return f"Thanks for your time, but we're going to leave it there.{remark}"
     if move.action == "accept":
@@ -124,6 +126,17 @@ def public_text(listing: Listing, move: Move) -> str:
 
 MARKS = ("PRICE", "OTHER")
 SENTENCE = re.compile(r"(?<=[.!?])\s+")
+FIGURE = re.compile(r"\$?\d[\d,]*(?:\.\d+)?")
+HARMLESS = re.compile(r"\b(?:no|not|never|without|barely|hardly)\b", re.IGNORECASE)
+# Between these, a line says part of a point and may have twisted it, so it is written again.
+BARELY, CLEARLY = 0.25, 0.6
+
+
+def useful_facts(listing: Listing, role: Role) -> list[str]:
+    """The facts that help this side. A buyer's agent has no reason to praise what it wants cheaper."""
+    facts = [s for s in SENTENCE.split(listing.description) if s] + listing.facts
+    flaws = [f for f in facts if kind_of_reason(f) == "trouble" and not HARMLESS.search(f)]
+    return flaws if role == "buyer" else [f for f in facts if f not in flaws]
 
 
 def local_prompt(
@@ -156,15 +169,22 @@ def local_prompt(
         act += f", or {terms('OTHER', move.alternative, move.terms)}"
     clean = {"heard": they_said, "pass on": move.remark}
     clean = {
-        k: re.sub(r"[<>|\n]", " ", MONEY.sub("that price", v)).strip() for k, v in clean.items()
+        k: re.sub(r"[<>|\n]", " ", FIGURE.sub("that price", v)).strip() for k, v in clean.items()
     }
-    facts = " ".join([listing.description, *listing.facts])[:240]
+    facts = " ".join(useful_facts(listing, move.role))[:240] or "none"
     return (
         "<|im_start|>user\n"
         f"task: speak\nfor: {move.role}\ntone: {style}\nitem: {listing.title}\nfacts: {facts}\n"
         f"heard: {clean['heard'][:240] or 'nothing yet'}\nmove: {act}\n"
         f"pass on: {clean['pass on'] or 'nothing'}<|im_end|>\n<|im_start|>assistant\n"
     )
+
+
+def weave(line: str, point: str) -> str:
+    """Put a point into a finished line, right before the part that names the price."""
+    parts = SENTENCE.split(line)
+    at = next((i for i, part in enumerate(parts) if "$" in part), len(parts))
+    return " ".join([*parts[:at], point.rstrip(".!") + ".", *parts[at:]])
 
 
 def fill(line: str, move: Move) -> str:
@@ -229,12 +249,22 @@ class Speaker:
             # Only a remark can make a template unsafe, so drop it.
             move = move.model_copy(update={"remark": ""})
             fallback = template(listing, move, style, history, seed)
+        # The model never sees a figure, so a point with one in it is added in the person's own words.
+        point = move.remark if amounts(move.remark) or FIGURE.search(move.remark) else ""
+        asked = move.model_copy(update={"remark": ""}) if point else move
         if self.local and self.local.ready:
-            question = local_prompt(listing, move, style, history, they_said)
+            question = local_prompt(listing, asked, style, history, they_said)
             said = {m.lower() for m in self.said}
             for heat in (0.7, 0.9):
                 line = fill(await self.local.say(question, heat), move)
-                problem = "nothing" if not line else check_line(line, listing, move, history)
+                problem = "nothing" if not line else ""
+                if line and move.remark:
+                    made = carried(move.remark, line)
+                    if point or made < BARELY:
+                        line = weave(line, move.remark)
+                    elif made < CLEARLY:
+                        problem = "half a point"
+                problem = problem or check_line(line, listing, move, history)
                 if not problem and line.lower() not in said:
                     self.written += 1
                     self.said.append(line)
@@ -245,11 +275,13 @@ class Speaker:
             return fallback
         try:
             line = await self.model.text(
-                SYSTEM, self._brief(listing, move, style, history, they_said)
+                SYSTEM, self._brief(listing, asked, style, history, they_said)
             )
         except ModelUnavailable:
             return fallback
         line = " ".join(line.strip().strip('"').split())
+        if move.remark and carried(move.remark, line) < CLEARLY:
+            line = weave(line, move.remark)
         if check_line(line, listing, move, history):
             self.rejected += 1
             log.info("model line rejected, using a written one (%s so far)", self.rejected)

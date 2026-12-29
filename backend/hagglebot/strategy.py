@@ -49,7 +49,7 @@ def pace(history: list[Move], role: Role, asking: int) -> str:
 def situation(mandate: Mandate, history: list[Move], listing: Listing) -> tuple[str, ...]:
     """The few facts that a tactic depends on."""
     role, asking = mandate.role, listing.asking_minor
-    turns_left = (MAX_TURNS - len(history) + 1) // 2
+    turns_left = max(1, (MAX_TURNS - len(history) + 1) // 2)
     return (
         role,
         mandate.style,
@@ -180,13 +180,13 @@ class Strategist:
     async def next_move(self, table: "Table") -> Move:
         """The move to make now. Without a model it is the engine's own."""
         if not self.local or not self.local.ready:
-            return table.plan()
+            return table.argue(table.plan())
         menu = table.menu()
         names = list(menu)
         if len(names) < 2:
-            return menu["steady"]
+            return table.argue(menu["steady"])
         mandate = table.mandates[table.turn]
         name = await self.local.pick(prompt(mandate, table.history, table.listing, names), names)
         self.asked += 1
         self.differed += name != "steady"
-        return menu[name]
+        return table.argue(menu[name])

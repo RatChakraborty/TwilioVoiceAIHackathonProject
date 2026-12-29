@@ -100,6 +100,22 @@ CONDITION = [
 TAKES_IT = re.compile(r"\b(?:take|accept|go with)\b[^.!?]*\b(?:price|offer|deal)\b", re.IGNORECASE)
 
 
+DENIED = re.compile(
+    r"\b(?:no|not|never|without|free of|zero|isn't|aren't|doesn't|don't|any|hasn't)\b(?:\W+\w+){0,3}\W*$",
+    re.IGNORECASE,
+)
+
+
+def _claims(condition: re.Pattern, text: str) -> set[bool]:
+    """Whether a text says the item has this, says that it doesn't, or both."""
+    return {not DENIED.search(text[: found.start()]) for found in condition.finditer(text)}
+
+
+def _misstates(condition: re.Pattern, text: str, public_text: str) -> bool:
+    """True if a line says something about the item's state that nobody has said, or the opposite of it."""
+    return not _claims(condition, text) <= _claims(condition, public_text)
+
+
 def _cents(text: str) -> int:
     return round(float(text.replace(",", "")) * 100)
 
@@ -154,7 +170,7 @@ def check_speech(text: str, move: Move, public_text: str, max_chars: int = 320) 
         return "invented claim"
     if PRIVATE.search(text):
         return "private language"
-    if any(c.search(text) and not c.search(public_text) for c in CONDITION):
+    if any(_misstates(condition, text, public_text) for condition in CONDITION):
         return "invented condition"
     if move.action == "walk" and TAKES_IT.search(text):
         return "unclear walk"
@@ -162,7 +178,8 @@ def check_speech(text: str, move: Move, public_text: str, max_chars: int = 320) 
         return "wrong side"
     allowed = {t.price_minor for t in (move.terms, move.alternative) if t}
     said = {_cents(m) for m in MONEY.findall(text)}
-    if not said <= allowed:
+    # A person may have asked their agent to mention another price, such as what a new one costs.
+    if not said <= allowed | {_cents(m) for m in MONEY.findall(move.remark)}:
         return "wrong amount"
     if move.action != "walk" and not allowed <= said:
         return "missing amount"
