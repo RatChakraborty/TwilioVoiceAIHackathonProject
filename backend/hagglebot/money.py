@@ -56,6 +56,17 @@ NOT_MONEY = re.compile(
     re.IGNORECASE,
 )
 
+HOUR = r"(?:(?:1[0-2]|[1-9])(?![\d.,]\d)|" + "|".join(list(UNITS)[1:13]) + ")"
+DAY = r"(?:mon|tues|wednes|thurs|fri|satur|sun)day"
+# "7:30", and hours that a time of day follows, such as "after six tonight".
+CLOCK = re.compile(
+    r"(?<![$\d:])\d{1,2}:[0-5]\d\b"
+    rf"|\b(?:at|by|after|before|around|until|till)\s+{HOUR}(?:\s+(?:fifteen|thirty|forty[\s-]five))?"
+    r"(?=\s+(?:tonight|today|tomorrow|(?:in the|this) (?:morning|afternoon|evening)|"
+    rf"(?:on )?{DAY})\b)",
+    re.IGNORECASE,
+)
+
 
 def words_to_number(tokens: list[str]) -> int | None:
     """Convert number words. "two thirty" is 230, "two ten" is 210 and "two oh five" is 205."""
@@ -85,6 +96,7 @@ def words_to_number(tokens: list[str]) -> int | None:
 
 def amounts(text: str) -> list[int]:
     """Every amount in the text, in cents, in spoken order."""
+    text = CLOCK.sub(lambda time: " " * len(time.group()), text)
     found: list[tuple[int, int]] = []
     for match in DIGITS.finditer(text):
         if not match["sign"] and not match["unit"] and NOT_MONEY.match(text[match.end() :]):
