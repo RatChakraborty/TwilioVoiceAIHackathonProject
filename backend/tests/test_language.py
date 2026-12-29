@@ -265,6 +265,14 @@ async def test_take_it_above_the_limit_asks_first():
     assert table.plan().action == "accept"
 
 
+async def test_a_pickup_time_is_not_an_offer():
+    table = running_table()
+    await Coach(table, "buyer", Listener(offline())).hear("tell them I can come at 7:30")
+    move = table.plan()
+    assert move.remark == "My client can come at 7:30"
+    assert move.terms.price_minor > 10_000
+
+
 async def test_cannot_go_back_on_a_live_offer():
     table = running_table()
     table.instruct("buyer", Directive(price_minor=20_000))
