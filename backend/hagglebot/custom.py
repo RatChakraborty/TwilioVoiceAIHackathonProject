@@ -33,6 +33,15 @@ def check_public(text: str) -> str:
     return text
 
 
+def check_claims(text: str) -> str:
+    """Titles and descriptions may say "Pro Max", so only claims about rivals or value are refused."""
+    if found := INVENTED.search(text):
+        raise TermError(
+            f'Please reword "{found[0]}". Agents can\'t talk about other buyers or market value.'
+        )
+    return text
+
+
 def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")[:40]
 
