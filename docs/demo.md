@@ -11,8 +11,9 @@ Aim for under three minutes. Show two real phones, with the view-only page on a 
    checking with my client", and the next offer trades pickup for price.
 5. **Close (25 s).** Both say yes. Show the charge, the released part of the hold and the replay. The
    seller types the buyer's handoff code and the payout goes out.
-6. **How (20 s).** One diagram. Code picks every number, the model only finds the words, and the
-   model never knows the limit.
+6. **How (20 s).** One diagram. We trained our own small model, and it runs in our server, so no
+   outside AI company sees a limit. It understands people, picks tactics and finds the words. Code
+   sets every number.
 7. **Hands-off (10 s).** Show one deal that closed while nobody was on the line.
 
 ## For judges

@@ -4,7 +4,7 @@ This guide takes you from a fresh laptop to a tested, hosted Hagglebot that judg
 through it in order. Each step says what to do, what you should see, and what to do if you don't.
 
 The code runs and its automated tests pass, but only with simulated phones and stand-ins for Stripe
-and SendGrid. **No real phone call, card payment, email or language model has been tried yet.** That
+and SendGrid. **No real phone call, card payment or email has been tried yet.** That
 is your job.
 
 **What you need:** a laptop, Chrome, a payment card for Twilio, two phones, and a second person for
@@ -81,6 +81,10 @@ cd frontend && npm ci && npm run build && cd ..
 
 ```bash
 cd backend && uv sync --extra test && uv run pytest -q && cd ..
+```
+
+```bash
+cd frontend && npx playwright install chromium && npm run e2e && cd ..
 ```
 
 5. Create your private settings file. Git ignores it.
@@ -271,25 +275,37 @@ Do one at a time, restarting the server and testing after each.
 
 ### Language model
 
-Any provider with an OpenAI-compatible API works. Choose a fast model that answers without a long
-thinking step, because callers are waiting and the server gives up after 4 seconds.
+Our own small model runs inside the server, so there is no key and no account.
 
-```
-LLM_BASE_URL=https://api.example.com/v1
-LLM_API_KEY=
-LLM_MODEL=
+```bash
+cd backend && uv sync --extra test --extra local
 ```
 
-`LLM_BASE_URL` is the part of the provider's address before `/chat/completions`. Set a spending limit
-with the provider first.
+The install compiles the engine, so it needs a C++ compiler and CMake and takes a few minutes. Then
+download the model, which is about 640 MB:
+
+```bash
+cd backend && uv run python -m hagglebot.get_model
+```
+
+It prints a line that starts with `LOCAL_MODEL_PATH=`. Put that line in `.env` and restart the server.
+If it says that no model has been published yet, ask Rat for the file.
+
+The start page should now say **Your whispers stay here**. Check it before you call:
+
+```bash
+cd backend && LOCAL_MODEL_PATH=/full/path/to/the/file.gguf uv run python -m hagglebot.exam
+```
 
 **Pass:** over three calls the lines sound varied and react to each other, every price you hear matches
-the chart, and `model call failed` is rare in the log. Also whisper something looser, such as "I could
-grab it tonight if that helps".
+the chart, and `local model gave no answer` is rare in the log. Also whisper something looser, such as "I could
+grab it tonight if that helps". When the agent isn't sure, it asks "Do you want me to...?" and does nothing
+until you answer.
 
-**If not:** `model call failed` with 401 means a bad key, 402 means no balance, and a timeout means the
-model is too slow. `model line rejected` means our safety check caught a line, which is fine now and
-then. If it happens on most lines, try another model.
+**If not:** `local whisper model did not load` means a wrong path or a missing install. `gave no answer:
+TimeoutError` means the computer is too slow. `local line rejected` means our safety check caught a
+line, which is fine now and then. Write down any whisper it misread, word for word. Those are the most
+useful thing you can send back, because we can train on more of that kind.
 
 ### Stripe, in test mode
 
@@ -398,7 +414,7 @@ Copy this table into a new file, `docs/test-results.md`, and fill it in.
 If you changed code, run the checks again.
 
 ```bash
-cd backend && uv run ruff check . && uv run pytest -q && cd ../frontend && npm run build && cd ..
+cd backend && uv run ruff check . && uv run pytest -q && cd ../frontend && npm run build && npm run e2e && cd ..
 ```
 
 Look at what you're about to share. `.env` must not be listed, and no key, phone number or private link

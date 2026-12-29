@@ -17,7 +17,7 @@ jobs:
       - run: uv sync --extra test
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run pytest -q
+      - run: uv run pytest -q --cov=hagglebot --cov-branch --cov-fail-under=90
   frontend:
     runs-on: ubuntu-latest
     defaults:
@@ -30,3 +30,14 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npm run build
+      - uses: astral-sh/setup-uv@v6
+      - run: npx playwright install --with-deps chromium
+      - name: Real pages against a real server
+        run: |
+          (cd ../backend && uv sync)
+          npm run e2e
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-test-traces
+          path: frontend/test-results

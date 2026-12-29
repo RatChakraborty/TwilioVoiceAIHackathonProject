@@ -75,6 +75,15 @@ export function Home({ config }: { config: Config }) {
         <dl>
           <dt>Your limit stays private</dt>
           <dd>The part that talks is never told your limit, so it can't let it slip.</dd>
+          {config.private_whispers && (
+            <>
+              <dt>Your whispers stay here</dt>
+              <dd>
+                A small model on our own server works out what you meant. Your words aren't sent to an
+                AI company.
+              </dd>
+            </>
+          )}
           <dt>Code sets every price</dt>
           <dd>The AI only finds the words. Each offer is checked before it's spoken.</dd>
           <dt>No bluffing about facts</dt>

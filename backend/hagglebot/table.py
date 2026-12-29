@@ -104,6 +104,24 @@ class Table:
             self.audit.add("move_blocked", "host", "host", role=role, reason=str(error))
             raise
 
+    def menu(self) -> dict[str, Move]:
+        """The tactics open to whoever is next, each one a checked move. "steady" is always there.
+
+        If their person just gave an instruction, that decides the move and nothing is offered.
+        """
+        role = self.turn
+        steady = self.plan()
+        if role in self.directives:
+            return {"steady": steady}
+        found = {"steady": steady}
+        for name, move in self.agents[role].menu(self.history, self.shared).items():
+            try:
+                check_move(move, self.mandates[role], self.listing, self.shared, self.history)
+            except Blocked:
+                continue
+            found.setdefault(name, move)
+        return found
+
     def commit(self, move: Move) -> None:
         if self.status != "NEGOTIATING":
             raise TableError("no haggle is running")
