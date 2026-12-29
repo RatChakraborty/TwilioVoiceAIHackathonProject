@@ -11,6 +11,7 @@ from hagglebot.points import MOST, carried, listen, merge, next_point, problem, 
 from hagglebot.rehearse import rehearse
 from hagglebot.samples import couch
 from hagglebot.speech import Speaker, weave
+from hagglebot.table import Table
 
 LISTING, SELLER = couch()
 
@@ -79,6 +80,20 @@ def test_a_point_never_changes_a_number():
         Agent(LISTING, m, seed=4, max_turns=8).decide([], shared, None) for m in (SELLER, armed)
     )
     assert first.terms == second.terms and plain
+
+
+def test_a_point_about_tonight_waits_for_an_offer_that_includes_tonight():
+    table = Table("d", LISTING, seed=2)
+    table.seat(SELLER)
+    table.seat(
+        SELLER.model_copy(
+            update={"role": "buyer", "limit_minor": 23_000, "say": ["My client can come tonight"]}
+        )
+    )
+    table.start()
+    for day, wanted in (("saturday", ""), ("tonight", "My client can come tonight")):
+        terms = Terms(price_minor=20_000, options={"pickup": day, "handoff": "collect"})
+        assert table.argue(Move(role="buyer", action="offer", terms=terms)).remark == wanted
 
 
 async def test_the_point_is_spoken_and_the_secret_is_not():

@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict
 
 from .domain import Listing, Mandate, Move, Role, Terms, other, shared_options
 from .engine import MAX_TURNS, Agent, Directive, mediate
-from .guard import Blocked, check_move, check_terms
+from .guard import Blocked, check_move, check_terms, contradicts
 from .integrity import AuditLog, digest
 from .points import next_point
 
@@ -147,7 +147,10 @@ class Table:
 
     def argue(self, move: Move) -> Move:
         """Give a move one of the reasons that this person told their agent about, if one fits."""
+        say = self.mandates[move.role].say
         used = self.spent | {m.remark for m in self.history}
+        # "I can come tonight" waits for an offer that includes tonight.
+        used |= {p for p in say if contradicts(p, move, self.listing)}
         point = next_point(self.mandates[move.role], move, self.history, used)
         return move.model_copy(update={"remark": point}) if point else move
 

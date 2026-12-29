@@ -136,6 +136,16 @@ def _named(text: str, issue: Issue) -> set[str]:
     return named
 
 
+def contradicts(point: str, move: Move, listing: Listing) -> bool:
+    """True if a reason talks about a day or a delivery that this move doesn't offer."""
+    offered = [t.options for t in (move.terms, move.alternative) if t]
+    return any(
+        _named(point, issue) - {o[issue.id] for o in offered}
+        for issue in listing.issues
+        if offered and len(issue.options) > 1
+    )
+
+
 def check_options(text: str, move: Move, listing: Listing, before: Terms | None) -> str | None:
     """Return why a line describes the wrong package, or None.
 
@@ -144,6 +154,8 @@ def check_options(text: str, move: Move, listing: Listing, before: Terms | None)
     offered = [t.options for t in (move.terms, move.alternative) if t]
     if move.action == "walk" or not offered:
         return None
+    # "My client's first apartment" has nothing to do with "cleaned first".
+    text = re.sub(re.escape(move.remark.rstrip(".")), "", text, flags=re.IGNORECASE)
     for issue in listing.issues:
         if len(issue.options) < 2:
             continue
