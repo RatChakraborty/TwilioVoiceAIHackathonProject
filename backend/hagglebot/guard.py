@@ -78,6 +78,27 @@ WRONG_SIDE = {
     ),
 }
 
+# What state the item is in. The listing has to say the same thing first.
+CONDITION = [
+    re.compile(rf"\b(?:{words})\b", re.IGNORECASE)
+    for words in (
+        r"worn|wear and tear",
+        r"scratch\w*|scuff\w*",
+        r"dent(?:s|ed)?",
+        r"rust\w*",
+        r"crack(?:s|ed)",
+        r"broken|damaged|faulty",
+        r"torn|ripped|rips?",
+        r"stain\w*",
+        r"faded|fading",
+        r"wobbl\w+|squeak\w*",
+        r"sturdy",
+        r"(?:like|as good as|brand) new|(?:mint|perfect|great|excellent|good) condition|flawless",
+    )
+]
+# An agent that is leaving must not sound as if it accepts.
+TAKES_IT = re.compile(r"\b(?:take|accept|go with)\b[^.!?]*\b(?:price|offer|deal)\b", re.IGNORECASE)
+
 
 def _cents(text: str) -> int:
     return round(float(text.replace(",", "")) * 100)
@@ -133,6 +154,10 @@ def check_speech(text: str, move: Move, public_text: str, max_chars: int = 320) 
         return "invented claim"
     if PRIVATE.search(text):
         return "private language"
+    if any(c.search(text) and not c.search(public_text) for c in CONDITION):
+        return "invented condition"
+    if move.action == "walk" and TAKES_IT.search(text):
+        return "unclear walk"
     if WRONG_SIDE[move.role].search(text):
         return "wrong side"
     allowed = {t.price_minor for t in (move.terms, move.alternative) if t}

@@ -168,6 +168,18 @@ def test_an_agent_never_talks_like_the_other_side():
     assert check_speech("Could you pay $470?", asks, "") is None
 
 
+def test_an_agent_cannot_make_up_the_condition_or_blur_a_walk():
+    pays = Move(role="buyer", action="offer", terms=Terms(price_minor=37_500, options={}))
+    worn = "The frame's a bit worn. $375."
+    assert check_speech(worn, pays, "Steel road bike. A small scratch.") == "invented condition"
+    assert check_speech(worn, pays, "Steel road bike. The saddle is worn.") is None
+    assert check_speech("With those scratches, $375.", pays, "A small scratch.") is None
+    leaves = Move(role="buyer", action="walk")
+    blurred = "My client would take price without a deal."
+    assert check_speech(blurred, leaves, "") == "unclear walk"
+    assert check_speech("We'll leave it here. Take care.", leaves, "") is None
+
+
 def test_a_remark_is_not_repeated_on_one_call():
     earlier = ["I appreciate the choice. How about $240?"]
     assert fresh("I appreciate the choice. Meet us at $210.", earlier) == "Meet us at $210."
