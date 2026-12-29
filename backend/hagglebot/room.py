@@ -54,6 +54,7 @@ class Room:
         self.on_change = on_change or (lambda event: None)
         self.settle = settle
         self.legs: dict[Role, Leg] = {}
+        self._goodbyes: set[asyncio.Task] = set()
         self.coaches = {
             role: Coach(table, role, listener, cap_minor if role == "buyer" else None)
             for role in ROLES
@@ -97,7 +98,9 @@ class Room:
     def join(self, leg: Leg) -> None:
         previous = self.legs.get(leg.role)
         if previous and previous is not leg:
-            previous.close()
+            # End that call too. Otherwise it stays connected, silent and billed.
+            self._goodbyes.add(task := asyncio.create_task(previous.hang_up()))
+            task.add_done_callback(self._goodbyes.discard)
         self.legs[leg.role] = leg
         self._joined.set()
         self.emit("joined", role=leg.role)

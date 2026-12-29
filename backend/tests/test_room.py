@@ -2,7 +2,9 @@ import asyncio
 
 import pytest
 
+from hagglebot.call import Call
 from hagglebot.config import Settings
+from hagglebot.deals import Deals
 from hagglebot.leg import Leg, Timing
 from hagglebot.listen import Listener
 from hagglebot.llm import Model
@@ -257,6 +259,41 @@ async def test_dropped_caller_can_return():
     buyer.script.append(("My client is asking", drop))
     assert (await finish(room)).status == "ACCEPTED"
     assert any("lost the other line" in line for line in seller.lines)
+
+
+async def test_words_from_a_replaced_phone_are_ignored():
+    config = Settings(database_path=":memory:", llm_base_url="", stripe_secret_key="")
+    deals = Deals(config, timing=FAST)
+    deal = deals.create_practice()
+    buyer = deal.table.mandates["seller"].model_copy(
+        update={"role": "buyer", "limit_minor": 23_000, "auto_close": False}
+    )
+    await deals.seat(deal, buyer)
+    sent = {"old": [], "new": []}
+    calls = {}
+    for name, messages in sent.items():
+
+        async def send(message, messages=messages):
+            messages.append(message)
+
+        calls[name] = Call(deals, send)
+        setup = {"type": "setup", "customParameters": {"ticket": deal.people["buyer"].token}}
+        await calls[name].on_message(setup)
+        await asyncio.sleep(0.005)
+    heard = []
+
+    async def hear(role, text, said_at):
+        heard.append(text)
+
+    deal.room.hear = hear
+    for name, words in (("old", "walk away"), ("new", "hold firm")):
+        await calls[name].on_message({"type": "prompt", "voicePrompt": words, "last": True})
+    await asyncio.sleep(0.01)
+    assert heard == ["hold firm"]
+    assert sent["old"][-1] == {"type": "end"}
+    for call in calls.values():
+        await call.closed()
+    await deals.close()
 
 
 async def test_dropped_caller_who_stays_away_cancels():
