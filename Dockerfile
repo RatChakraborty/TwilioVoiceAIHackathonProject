@@ -11,20 +11,17 @@ WORKDIR /app/backend
 COPY backend/pyproject.toml backend/uv.lock ./
 # The local model's engine is compiled here. The build machine's processor may differ from the one that
 # runs it, so only common instructions are used.
-RUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake curl \
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake \
     && rm -rf /var/lib/apt/lists/*
 ENV CMAKE_ARGS="-DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON"
 RUN uv sync --frozen --no-dev --no-install-project --extra local
-# The trained whisper model. Without a URL the app uses its written rules.
-ARG MODEL_URL=""
-ARG MODEL_SHA256=""
-RUN if [ -n "$MODEL_URL" ]; then \
-      curl -fsSL "$MODEL_URL" -o /app/whispers.gguf \
-      && echo "$MODEL_SHA256  /app/whispers.gguf" | sha256sum -c -; \
-    fi
+# The trained model named in model.json, checked against its fingerprint. This comes before the rest of
+# the code, so the download is repeated only when the model changes.
+COPY backend/hagglebot/get_model.py backend/hagglebot/model.json ./
+RUN .venv/bin/python get_model.py /app/model.gguf && rm get_model.py model.json
 COPY backend/hagglebot ./hagglebot
 COPY --from=web /web/dist /app/frontend/dist
 ENV PATH="/app/backend/.venv/bin:$PATH" DATABASE_PATH=/data/hagglebot.db OUTBOX_PATH=/data/outbox
 VOLUME /data
 # One worker only. Live calls are held in this process's memory.
-CMD ["sh", "-c", "[ -f /app/whispers.gguf ] && export LOCAL_MODEL_PATH=/app/whispers.gguf; exec uvicorn hagglebot.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1"]
+CMD ["sh", "-c", "[ -f /app/model.gguf ] && export LOCAL_MODEL_PATH=/app/model.gguf; exec uvicorn hagglebot.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1"]

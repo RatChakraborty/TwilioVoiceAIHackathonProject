@@ -39,6 +39,8 @@ def listener(code):
     settings = Settings(llm_base_url="https://cloud.test", llm_api_key="k", llm_model="m")
     local = LocalModel("model.gguf")
     local.engine = FakeEngine(code)
+    # The real grammar comes with the engine, which the tests do without.
+    local._grammar = lambda rules: None
     return Listener(Model(settings, httpx.MockTransport(cloud)), local), local.engine, calls
 
 

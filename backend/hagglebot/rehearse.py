@@ -250,4 +250,6 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
     logging.disable(logging.WARNING)
-    print(json.dumps(asyncio.run(many(args.calls, args.seed, args.chaos, args.model)), indent=2))
+    report = asyncio.run(many(args.calls, args.seed, args.chaos, args.model))
+    print(json.dumps(report, indent=2))
+    raise SystemExit(1 if report["broken_promises"] else 0)
