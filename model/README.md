@@ -2,12 +2,14 @@
 
 One small open model does the language work of a call. It is
 [Qwen3-0.6B](https://huggingface.co/Qwen/Qwen3-0.6B) (Apache 2.0) with further training by us. It runs
-on an ordinary processor inside the server and has four jobs.
+on an ordinary processor inside the server and has six jobs.
 
 | Job | It is shown | It answers with |
 | --- | --- | --- |
 | Brief | One answer from the person | A short code, such as `limit=230` |
 | Whisper | One private remark | A short code, such as `want=tonight` |
+| Talk | One sentence from a person who haggles with the agent directly | The same kind of code |
+| Question | A question and the facts this agent may give | The letter of the fact that answers it, or `none` |
 | Tactic | Public offers and one word for how much room is left | A name from a menu that code has priced |
 | Line | The move, the item and the last line spoken | The sentence to say, with `PRICE` for the amount |
 
@@ -20,7 +22,7 @@ over.
 ./pipeline.sh /path/to/work
 ```
 
-It takes about eight hours on four processor cores with 15 GB of memory, without a graphics card.
+It takes about eleven hours on four processor cores with 15 GB of memory, without a graphics card.
 
 1. **Listening** (`make_data.py`, `more_words.py`) builds 34,000 briefs and whispers with the right answer
    for each. One in five of the phrases in `more_words.py` is kept out, to test on unseen wording.
@@ -35,8 +37,14 @@ It takes about eight hours on four processor cores with 15 GB of memory, without
    about 11 GB of memory.
 6. **Averaging** (`blend.py`) takes the mean of two trained models. The final model averages one trained
    on the first set of lines and one trained on the larger set with the extra phrases.
-7. **Scoring** uses `python -m hagglebot.exam` for listening and `check.py` for lines and tactics.
-8. **Publishing** (`publish.py`) uploads the finished file to Hugging Face and writes its exact version
+7. **Real calls** (`talk.py`, `over_the_phone.py`, `mix.py --calls`) is a second course for the averaged model.
+   `talk.py` writes what people say when they haggle with the agent themselves, and questions with their facts.
+   `over_the_phone.py` reads 6,000 examples out in several synthetic voices, adds noise, squeezes them into 8 kHz phone
+   sound and has a speech recognizer write them down again. The model then learns from the text a phone line
+   really delivers, such as "2-10" for 210. An example is dropped if its amount didn't survive.
+8. **Scoring** uses `python -m hagglebot.exam` for listening, with `--spoken` for the same exam over a phone line and
+   `--talk` for people without an agent. `check.py` scores lines and tactics.
+9. **Publishing** (`publish.py`) uploads the finished file to Hugging Face and writes its exact version
    and checksum to `backend/hagglebot/model.json`. Once that change is on GitHub, the Model check
    downloads the file, runs the practice exam with minimum scores and rehearses whole calls. Docker
    builds with the same file.

@@ -82,7 +82,8 @@ def compose(rng: random.Random, listing: Listing, move: Move, tone: str, history
             parts.append(rng.choice(bank(REACT[tone, kind])))
     if move.remark:
         remark = move.remark.rstrip(".")
-        ways = ["{r}.", "{r}.", "Just so you know, {s}.", "I should mention, {s}.", "By the way, {s}."]
+        ways = ["{r}.", "{r}.", "Just so you know, {s}.", "I should mention, {s}.", "By the way, {s}.",
+                "And remember, {s}.", "Keep in mind, {s}."]
         parts.append(rng.choice(ways).format(r=remark, s=small(remark)))
     elif move.action == "offer" and rng.random() < 0.4:
         flaws = [f for f in listing.facts if FLAW.search(f)]

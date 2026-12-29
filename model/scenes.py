@@ -58,6 +58,19 @@ My client can be flexible about the time|My client has wanted one for months|My 
 My client can bring a friend to help carry it|My client would like it to go to a good home|My client really likes it
 My client had to replace an old one|My client is happy to answer questions|My client can send photos""".replace("\n", "|").split("|")
 
+# What people tell their agent to argue with. A figure is hidden from the model, so none has one.
+POINTS = {
+    "buyer": """My client can pay cash today|My client can pay in full right now|My client can pick it up tonight|My client has a truck
+There is a mark on one side|One corner is worn|It will need a good clean|It is an older model|The shop sells new ones for a little more
+My client would have to rent a van|It is missing the manual|My client has to replace a part|My client lives around the corner
+There is a scratch near the handle|My client can take it as it is|Similar ones are listed for less""",
+    "seller": """It has hardly been used|My client kept it in great shape|It was serviced this year|It still has the original box
+My client took good care of it|New ones cost a lot more|It was checked last week|It comes from a clean, quiet home
+My client can help load it|They don't make this one anymore|It was expensive when it was new|Everything on it works
+My client bought it new|It is ready to go today|My client has all the paperwork|It has only had one owner""",
+}
+POINTS = {role: text.replace("\n", "|").split("|") for role, text in POINTS.items()}
+
 
 @dataclass
 class Haggle:
@@ -77,7 +90,7 @@ def listing(rng: random.Random) -> Listing:
     return Listing(title=title, description=about, asking_minor=asking, issues=issues, facts=facts.split(";"))
 
 
-def haggles(rng: random.Random, item: Listing | None = None) -> Haggle:
+def haggles(rng: random.Random, item: Listing | None = None, talkative: float = 0.15) -> Haggle:
     """One simulated haggle with enough variety in its moves to practise on."""
     item = item or listing(rng)
     asking = item.asking_minor
@@ -101,8 +114,10 @@ def haggles(rng: random.Random, item: Listing | None = None) -> Haggle:
         move = menu[name]
         if history and move.action == "offer" and rng.random() < 0.05:
             move = Move(role=role, action="walk")
-        if rng.random() < 0.15:
-            move = move.model_copy(update={"remark": rng.choice(REMARKS)})
+        if rng.random() < talkative:
+            said = {m.remark for m in history}
+            points = [p for p in [*REMARKS, *(POINTS[role] * 2 if talkative > 0.2 else [])] if p not in said]
+            move = move.model_copy(update={"remark": rng.choice(points)})
         history.append(move)
         if move.action != "offer":
             break

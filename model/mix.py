@@ -21,11 +21,11 @@ from hagglebot.edge_cases_talk import ANSWERS, FINAL_TALK, TALK
 from hagglebot.speech import check_line, fill, local_prompt
 
 
-def composed(count: int, seed: int) -> list[dict]:
+def composed(count: int, seed: int, talkative: float = 0.15) -> list[dict]:
     """Lines made only of our own phrases, which cover every kind of move evenly."""
     rng, rows = random.Random(seed), []
     while len(rows) < count:
-        game, heard = haggles(rng), ""
+        game, heard = haggles(rng, talkative=talkative), ""
         for turn, move in enumerate(game.history):
             past, tone = game.history[:turn], game.styles[move.role]
             line = compose(rng, game.listing, move, tone, past)
@@ -54,7 +54,7 @@ def for_calls(load, held: list[dict]) -> list[dict]:
         "facts": [r for r in load("talk.jsonl") if r["from"] == "facts"][:3_000],
         "hear": load("hear.jsonl")[:5_000],
         "tactics": load("tactics.jsonl")[:1_500],
-        "phrases": composed(900, 4),
+        "phrases": composed(1_800, 4, talkative=0.6),
         "debate": load("lines.jsonl"),
     }
     mixed = []
