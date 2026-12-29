@@ -47,6 +47,7 @@ test("a buyer without an agent talks to the seller's agent, which argues with th
   await expect(line(buyer, "keep that private")).toBeVisible({ timeout: 30_000 });
   await expect(seller.locator(".yours").first()).toHaveText("Used your point");
   await expect(buyer.locator(".yours")).toHaveCount(0);
+  await expect(line(seller, "keep that private").locator(".yours")).toHaveCount(0);
 
   // The seller hears the buyer, and what the seller whispers stays private.
   await expect(seller.locator(".said", { hasText: "why are you selling it?" })).toBeVisible();

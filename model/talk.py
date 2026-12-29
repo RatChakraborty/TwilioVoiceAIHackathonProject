@@ -20,7 +20,7 @@ from scenes import ITEMS
 
 from hagglebot.edge_cases import CASES
 from hagglebot.edge_cases_final import FINAL_CASES
-from hagglebot.edge_cases_talk import ANSWERS, TALK
+from hagglebot.edge_cases_talk import ANSWERS, FINAL_TALK, TALK
 from hagglebot.shorthand import answer_prompt
 
 BUY = split(
@@ -190,7 +190,7 @@ def asked(rng: random.Random) -> dict:
 
 def make(count: int, seed: int) -> list[dict]:
     rng, rows, seen = random.Random(seed), [], set()
-    tests = [words(c.text) for c in [*CASES, *FINAL_CASES]] + [words(c[0]) for c in [*TALK, *ANSWERS]]
+    tests = [words(c.text) for c in [*CASES, *FINAL_CASES]] + [words(c[0]) for c in [*TALK, *FINAL_TALK, *ANSWERS]]
     while len(rows) < count:
         row = asked(rng) if rng.random() < 0.35 else reply(rng)
         if row is None or row["prompt"] in seen:

@@ -184,7 +184,7 @@ class Room:
         self.talker = Talker(self.table, direct, self.listener)
         agent = other(direct)
         hello = f"Hi, I'm an AI agent, and I haggle for the {agent}. "
-        if agent not in self.simulated:
+        if self._here(agent):
             hello += "They can hear us both. "
         greetings = {direct: hello + "Just talk to me.", agent: None}
         greetings[agent] = (
@@ -352,6 +352,7 @@ class Room:
             return
         self._silences = 0
         await self._quiet.wait()
+        self.talker.overheard = self._here(agent)
         turn = await self.talker.hear(text)
         if turn.question:
             line = await self._find_answer(agent, turn.question)

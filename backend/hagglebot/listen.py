@@ -264,6 +264,62 @@ def wishes_by_rule(text: str, listing: Listing, focus: str | None = None) -> lis
     return found
 
 
+# How people talk to the other side's agent, as opposed to whispering to their own.
+ALOUD = {
+    "accept": re.compile(
+        r"^\W*(?:(?:okay|ok|alright|all right|fine|yeah|yes|well|great|sure|perfect|then)\W+)*"
+        r"(?:(?:you(?:'ve)? (?:win|got (?:me|it|yourself a deal)|can have it|have (?:me|a deal)))|sold|done|go on(?: then)?|agreed|"
+        r"it's (?:a deal|yours)|that (?:works|sounds good|'s fair)|works for me|sounds good|let's (?:shake|do (?:it|that))|"
+        r"i'll (?:buy|have|take) it)\b|\b(?:talked me into it|shake on it|you(?:'ve)? got a deal|we have a deal)\b",
+        re.IGNORECASE,
+    ),
+    "walk": re.compile(
+        r"\b(?:i(?:'m| am)(?: going to|(?: gonna)) (?:pass|leave it)|i(?:'ll| will) (?:pass|leave it|(?:keep|go on) looking|look (?:somewhere|elsewhere)|"
+        r"find (?:another|a different)|(?:rather )?keep it)|i(?:'d| would) rather keep it|too far apart|not interested|never mind|"
+        r"i(?:'m| am) (?:done|hanging up)|don't want it|isn't (?:going to work|for me)|not for me|(?:good)?bye)\b",
+        re.IGNORECASE,
+    ),
+    "hold": re.compile(
+        r"\b(?:that's (?:my|the) (?:\w+ )?(?:offer|price|number)|(?:not|isn't) (?:moving|budging|changing|going any)|staying where|"
+        r"same as before|already told you|take it or leave it|as far as i(?:'ll| can|'m willing to)? go|(?:sticking|stick) (?:with|to)|"
+        r"offer stands|good where i am|won't change|firm on)\b",
+        re.IGNORECASE,
+    ),
+    "repeat": re.compile(
+        r"\bhow much (?:was|is|did|are)\b|^\W*(?:sorry\W+)?how much\W*$|\bwhat (?:was|is) (?:the|that|your) (?:price|offer)\b|"
+        r"\bwhat (?:are|were|did) you (?:just )?(?:offer|offering|say|asking)\b",
+        re.IGNORECASE,
+    ),
+}
+DEARER = re.compile(
+    r"\b(?:too (?:much|high|expensive|rich)|seems high|a lot\b(?! more)|(?:way )?more than i (?:want|can)|best price|wiggle room|room on (?:that|the)|"
+    r"(?:knock|take|get) (?:something|some|a (?:bit|little|few))(?: money)? off|not worth (?:that|it)|cheaper|discount|on the price|"
+    r"come down|do (?:any )?better|sharpen)\b",
+    re.IGNORECASE,
+)
+CHEAPER = re.compile(
+    r"\b(?:too (?:low|little)|worth more|insult|lowball\w*|joke|need more|come up|go up|higher|do better|won't do(?: it)?|paid (?:a lot )?more|"
+    r"nowhere near|not (?:nearly )?enough|(?:the )?best you can do|sell it for that|come on)\b",
+    re.IGNORECASE,
+)
+
+
+def _aloud(heard: Heard, text: str, role: Role) -> None:
+    """Fill in what someone means who is talking to the other side's agent. A price says it all."""
+    if heard.counter_minor is not None or heard.wishes:
+        return
+    said = next((name for name, p in ALOUD.items() if p.search(text)), "")
+    if said == "accept" and re.search(r"\b(?:not|don't|can't|won't|if|but)\b", text, re.IGNORECASE):
+        said = ""
+    pushed = (DEARER if role == "buyer" else CHEAPER).search(text)
+    if said in ("walk", "hold", "repeat") or (said and not pushed):
+        heard.accept = heard.walk = heard.hold = heard.repeat = False
+        setattr(heard, said, True)
+        heard.nudge = heard.style = None
+    elif pushed and not (heard.accept or heard.walk or heard.hold):
+        heard.nudge = "lower" if role == "buyer" else "higher"
+
+
 def by_rule(text: str, listing: Listing, role: Role, focus: str | None = None) -> Heard:
     heard = Heard()
     text = text.replace("\u2019", "'")  # Phone keyboards type a curly apostrophe in "don't".
@@ -303,6 +359,8 @@ def by_rule(text: str, listing: Listing, role: Role, focus: str | None = None) -
     if (wonder := ASK.search(text)) and not (heard.wishes or amounts(text)):
         heard.ask = third_person((wonder["what"] or wonder["also"]).strip(" .?!"))[:200]
         heard.ask = heard.ask[:1].lower() + heard.ask[1:]
+    if focus == "offer":
+        _aloud(heard, text, role)
     heard.answer = _answer(text, focus)
     if ASKING.search(text):
         heard.accept = False  # "Should I take it?" is a question for the agent.

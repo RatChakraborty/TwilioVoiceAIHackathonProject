@@ -350,7 +350,7 @@ function Transcript({ view, announce }: { view: View; announce: boolean }) {
           <li key={i} className={line.person ? `${line.role} person` : line.role}>
             <span>
               {speaker(view, line.role)}
-              {mine && !line.person && <b className="yours">Used your point</b>}
+              {mine && !line.person && !line.talk && <b className="yours">Used your point</b>}
             </span>
             <p>{line.text}</p>
           </li>

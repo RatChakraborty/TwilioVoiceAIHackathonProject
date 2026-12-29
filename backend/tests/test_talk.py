@@ -159,6 +159,16 @@ async def test_a_direct_buyer_reaches_a_deal_and_the_seller_side_is_labelled_ai(
     assert any(line.get("person") for line in room.lines)
 
 
+async def test_the_agent_only_says_someone_listens_when_they_do():
+    room, person = call(seated(), "who's listening?")
+    await finish(room)
+    assert not any("can hear us" in line for line in person.lines)
+    room, person, _ = call(seated(), "who's listening?", simulated=False)
+    await finish(room)
+    assert "hear us both" in person.lines[0]
+    assert any("the seller can hear us" in line for line in person.lines)
+
+
 async def test_a_direct_seller_starts_from_the_listing_price():
     table = seated("seller")
     room, _ = call(table, "no way, that's too low", "230", "okay deal", "deal")

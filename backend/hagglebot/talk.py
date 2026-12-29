@@ -59,6 +59,8 @@ class Talker:
         self.pending: Move | None = None
         self.asked = ""
         self.prompts = 0
+        # Whether the agent's own person is on the line.
+        self.overheard = False
         # We offered two packages, they said "deal", and we asked which one.
         self.unsettled = False
 
@@ -127,7 +129,8 @@ class Talker:
         if asks and CURIOUS.search(text):
             return Turn(say=f"I'm an AI agent, and I speak for the {self.agent}. {self.ask()}")
         if asks and LISTENING.search(text) and price is None:
-            return Turn(say=f"It's you and me, and the {self.agent} can hear us. {self.ask()}")
+            who = f", and the {self.agent} can hear us" if self.overheard else ""
+            return Turn(say=f"It's you and me{who}. {self.ask()}")
         if heard.repeat and price is None:
             return Turn(say=self.where_we_are())
         if heard.walk and price is None:

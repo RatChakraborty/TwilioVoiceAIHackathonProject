@@ -4,6 +4,10 @@ Runs the written rules on their own, then with each language model that is set u
 the agent asks again or does nothing. A wrong action is worse, because it does something nobody asked
 for, so the two are counted apart. When the local model hesitates, the agent asks "Do you want me to...?"
 before it acts, so a wrong guess there does no damage.
+
+`--spoken` gives it the same sentences as a phone line delivers them: read out by a voice, sent through 8 kHz
+phone sound with noise, and written down by a speech recognizer, mistakes included. `--talk` is the exam for
+people who haggle with an agent themselves, with their answers to an offer and their questions.
 """
 
 import argparse
@@ -11,15 +15,21 @@ import asyncio
 import json
 import time
 from collections import Counter, defaultdict
+from pathlib import Path
 
+from .answers import look_up
 from .config import Settings
 from .edge_cases import CASES, Case
 from .edge_cases_final import FINAL_CASES
+from .edge_cases_talk import ANSWERS, FACTS, FINAL_TALK, TALK
 from .listen import Heard, Listener, by_rule
 from .llm import Model
 from .local_model import LocalModel
+from .money import rejoin
 from .samples import couch
 
+TALK_CASES = [Case("talk", text, role, "offer", expect) for text, role, expect in TALK]
+FINAL_TALK_CASES = [Case("talk", text, role, "offer", expect) for text, role, expect in FINAL_TALK]
 ASKED = "Do you accept $210 with pickup on Saturday and no delivery?"
 
 
@@ -32,6 +42,8 @@ def actions(heard: Heard, focus: str | None) -> dict:
     found: dict = {}
     if heard.limit_minor is not None:
         found["limit"] = heard.limit_minor / 100
+    if focus == "offer" and heard.counter_minor is None and "limit" in found:
+        found["counter"] = found.pop("limit")  # Out loud, any price is an offer.
     if focus == "limit" and heard.limit_minor is None and heard.counter_minor is not None:
         found["limit"] = heard.counter_minor / 100  # The brief treats any price as the answer.
     elif heard.counter_minor is not None and focus != "limit":
@@ -90,21 +102,35 @@ def judge(case: Case, found: dict) -> str:
     return "right" if complete else "missed"
 
 
-async def sit(listener: Listener | None, cases: list[Case] = CASES, at_once: int = 1) -> dict:
+def heard_by_phone(text: str) -> str:
+    """What the speech recognizer wrote down for one exam sentence. See `model/over_the_phone.py`."""
+    return SPOKEN[text]
+
+
+SPOKEN: dict[str, str] = json.loads(Path(__file__).with_name("spoken.json").read_text())
+
+
+async def sit(
+    listener: Listener | None, cases: list[Case] = CASES, at_once: int = 1, spoken: bool = False
+) -> dict:
     listing, _ = couch()
     gate = asyncio.Semaphore(at_once)
 
     async def one(case: Case):
         async with gate:
             began = time.monotonic()
+            text = heard_by_phone(case.text) if spoken else case.text
+            text = rejoin(text, listing.asking_minor)
             if listener:
                 heard = await listener.hear(
-                    case.text, listing, case.role, case.focus, ASKED if case.focus else ""
+                    text, listing, case.role, case.focus, ASKED if case.focus else ""
                 )
             else:
-                heard = by_rule(case.text, listing, case.role, case.focus)
+                heard = by_rule(text, listing, case.role, case.focus)
             found = actions(heard, case.focus)
-            asks = bool(found) and case.focus is None and not heard.sure and not heard.walk
+            asks = (
+                bool(found) and case.focus in (None, "offer") and not heard.sure and not heard.walk
+            )
             return case, found, judge(case, found), time.monotonic() - began, asks
 
     results = await asyncio.gather(*(one(c) for c in cases))
@@ -132,16 +158,42 @@ async def sit(listener: Listener | None, cases: list[Case] = CASES, at_once: int
     }
 
 
-async def main(show: bool, cases: list[Case]) -> dict:
+async def questions(local: LocalModel | None = None, spoken: bool = False) -> dict:
+    """How often a question gets the right fact, no fact when there is none, or a wrong one."""
+    listing, seller = couch()
+    listing = listing.model_copy(update={"description": "", "facts": FACTS})
+    total, failures = Counter(), []
+    for question, wanted in ANSWERS:
+        text = heard_by_phone(question) if spoken else question
+        found = await look_up(text, listing, seller, [], local)
+        # Saying nothing makes the agent ask its person, which is slower but never false.
+        verdict = "missed" if wanted and not found else "wrong"
+        if (wanted in found) if wanted else not found:
+            verdict = "right"
+        total[verdict] += 1
+        if verdict != "right":
+            failures.append(f"{verdict}: {text!r} wanted {wanted!r} got {found!r}")
+    return {
+        "questions": len(ANSWERS),
+        **{v: round(total[v] / len(ANSWERS), 3) for v in ("right", "missed", "wrong")},
+        "failures": failures,
+    }
+
+
+async def main(show: bool, cases: list[Case], spoken: bool = False) -> dict:
     settings = Settings()
     model = Model(settings)
     local = LocalModel(settings.local_model_path, settings.local_model_threads, timeout=30)
     local.load()
-    runs = {"rules": await sit(None, cases)}
+    runs = {"rules": await sit(None, cases, spoken=spoken)}
     if local.ready:
-        runs["local model"] = await sit(Listener(model, local), cases)
+        runs["local model"] = await sit(Listener(model, local), cases, spoken=spoken)
     if model.ready:
-        runs[settings.llm_model] = await sit(Listener(model), cases)
+        runs[settings.llm_model] = await sit(Listener(model), cases, spoken=spoken)
+    if cases is TALK_CASES:
+        runs["questions, rules"] = await questions(spoken=spoken)
+        if local.ready:
+            runs["questions, local model"] = await questions(local, spoken)
     await model.close()
     if not show:
         for run in runs.values():
@@ -167,11 +219,17 @@ if __name__ == "__main__":
         "--failures", action="store_true", help="list every case that was not right"
     )
     parser.add_argument("--final", action="store_true", help="use the exam that was kept back")
+    parser.add_argument("--spoken", action="store_true", help="as heard over a phone line")
+    parser.add_argument("--talk", action="store_true", help="people who do their own haggling")
     parser.add_argument(
         "--at-least", type=float, help="fail unless the trained model gets this right"
     )
     parser.add_argument("--unasked-at-most", type=float, default=1.0, help="and this limit is kept")
     args = parser.parse_args()
-    report = asyncio.run(main(args.failures, FINAL_CASES if args.final else CASES))
+    if args.final and args.spoken:
+        parser.error("the exam that was kept back has not been recorded")
+    kept = FINAL_TALK_CASES if args.talk else FINAL_CASES
+    chosen = kept if args.final else TALK_CASES if args.talk else CASES
+    report = asyncio.run(main(args.failures, chosen, args.spoken))
     if args.at_least is not None:
         raise SystemExit(shortfall(report, args.at_least, args.unasked_at_most) or 0)

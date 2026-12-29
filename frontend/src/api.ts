@@ -43,6 +43,8 @@ export interface Line {
   turn: number;
   // Said by a person who has no agent.
   person?: boolean;
+  // Said by an agent between offers, such as an answer to a question.
+  talk?: boolean;
 }
 export interface View {
   deal_id: string;
