@@ -13,6 +13,7 @@ from collections import Counter, defaultdict
 
 from .config import Settings
 from .edge_cases import CASES, Case
+from .edge_cases_final import FINAL_CASES
 from .listen import Heard, Listener, by_rule
 from .llm import Model
 from .local_model import LocalModel
@@ -126,16 +127,16 @@ async def sit(listener: Listener | None, cases: list[Case] = CASES, at_once: int
     }
 
 
-async def main(show: bool) -> None:
+async def main(show: bool, cases: list[Case]) -> None:
     settings = Settings()
     model = Model(settings)
     local = LocalModel(settings.local_model_path, settings.local_model_threads, timeout=30)
     local.load()
-    runs = {"rules": await sit(None)}
+    runs = {"rules": await sit(None, cases)}
     if local.ready:
-        runs["local model"] = await sit(Listener(model, local))
+        runs["local model"] = await sit(Listener(model, local), cases)
     if model.ready:
-        runs[settings.llm_model] = await sit(Listener(model))
+        runs[settings.llm_model] = await sit(Listener(model), cases)
     await model.close()
     if not show:
         for run in runs.values():
@@ -148,4 +149,6 @@ if __name__ == "__main__":
     parser.add_argument(
         "--failures", action="store_true", help="list every case that was not right"
     )
-    asyncio.run(main(parser.parse_args().failures))
+    parser.add_argument("--final", action="store_true", help="use the exam that was kept back")
+    args = parser.parse_args()
+    asyncio.run(main(args.failures, FINAL_CASES if args.final else CASES))

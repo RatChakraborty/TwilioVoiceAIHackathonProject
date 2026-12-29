@@ -1,4 +1,4 @@
-"""Teach a small open model the short code: `python train.py BASE_DIR data.jsonl OUT_DIR`.
+"""Teach a small open model our jobs: `python train.py BASE_DIR data.jsonl OUT_DIR`.
 
 Starts from Qwen3-0.6B (Apache 2.0). Only the upper layers are trained, which is enough for one narrow
 job and lets this finish on an ordinary processor.
@@ -21,6 +21,8 @@ parser.add_argument("--train-layers", type=int, default=14)
 parser.add_argument("--batch", type=int, default=32)
 parser.add_argument("--rate", type=float, default=1e-4)
 parser.add_argument("--epochs", type=float, default=1.0)
+parser.add_argument("--held", help="examples to score at the end, never trained on")
+parser.add_argument("--steps", type=int, default=0, help="stop after this many, to compare runs fairly")
 parser.add_argument("--minutes", type=float, default=0, help="stop cleanly after this long")
 args = parser.parse_args()
 
@@ -30,12 +32,20 @@ tokenizer = AutoTokenizer.from_pretrained(args.base)
 model = AutoModelForCausalLM.from_pretrained(args.base, dtype=torch.float32)
 end = tokenizer.convert_tokens_to_ids("<|im_end|>")
 
-rows = []
-for line in open(args.data):
-    row = json.loads(line)
-    ask = tokenizer(row["prompt"], add_special_tokens=False)["input_ids"]
-    rows.append((ask, [*tokenizer(row["answer"], add_special_tokens=False)["input_ids"], end]))
-held, rows = rows[:400], rows[400:]
+
+
+def load(path):
+    parts = {}
+    for line in open(path):
+        row = json.loads(line)
+        ask = tokenizer(row["prompt"], add_special_tokens=False)["input_ids"]
+        answer = [*tokenizer(row["answer"], add_special_tokens=False)["input_ids"], end]
+        parts.setdefault(row.get("from", "all"), []).append((ask, answer))
+    return parts
+
+
+rows = [r for part in load(args.data).values() for r in part]
+held = load(args.held) if args.held else {}
 
 # Sentences of similar length go together, so little work is spent on padding.
 order = sorted(range(len(rows)), key=lambda i: len(rows[i][0]) + random.random() * 6)
@@ -51,7 +61,7 @@ weights = [w for layer in trained for w in layer.parameters()]
 for weight in weights:
     weight.requires_grad_(True)
 optimizer = torch.optim.AdamW(weights, lr=args.rate, weight_decay=0.01)
-total = int(len(batches) * args.epochs)
+total = args.steps or int(len(batches) * args.epochs)
 
 
 def loss_of(batch):
@@ -97,7 +107,9 @@ while step < total:
 
 model.eval()
 with torch.no_grad():
-    checks = [loss_of(held[i : i + 40]).item() for i in range(0, len(held), 40)]
-print(f"held-out loss {sum(checks) / len(checks):.4f}")
+    for name, part in held.items():
+        part.sort(key=lambda r: len(r[0]))
+        checks = [loss_of(part[i : i + 25]).item() for i in range(0, len(part), 25)]
+        print(f"held-out {name}: loss {sum(checks) / len(checks):.4f}")
 model.to(torch.bfloat16).save_pretrained(args.out)
 tokenizer.save_pretrained(args.out)

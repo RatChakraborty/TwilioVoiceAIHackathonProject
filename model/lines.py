@@ -3,7 +3,7 @@
     python lines.py TEACHER_DIR out.jsonl --minutes 60
 
 A larger open model (Qwen3-4B, Apache 2.0) plays everyone. For each move in a simulated haggle:
-1. Three writers with different tastes each draft a line.
+1. Two writers with different tastes each draft a line, against two put together from `phrases.py`.
 2. Each line has to pass the same checks as on a live call. Lines that fail are thrown away.
 3. Three critics with different priorities see the drafts and vote. The majority wins.
 The winning line becomes the thing the other agent heard, and the haggle goes on. This is the draft and
@@ -13,6 +13,7 @@ vote pattern from research on multi-agent debate, used here on the only topic ou
 import argparse
 import json
 import random
+import re
 import sys
 import time
 from collections import Counter
@@ -24,15 +25,17 @@ from transformers import AutoModelForCausalLM, AutoTokenizer, DynamicCache
 sys.path.insert(0, str(Path(__file__).parent.parent / "backend"))
 sys.path.insert(0, str(Path(__file__).parent))
 
+from phrases import compose
 from scenes import haggles
 
 from hagglebot.speech import MARKS, TONE, check_line, fill, local_prompt
 
 WRITERS = {
-    "plain": "Say it the way a sensible person would on the phone. Short and natural.",
     "quick": "Be quick-witted. React to something specific that the other agent just said.",
     "warm": "Sound like you enjoy this. Use one fact about the item if it helps your side.",
 }
+OWN = 2  # Drafts from phrases.py.
+STIFF = re.compile(r"\bask for (?:PRICE|OTHER)|\bopen(?:ing)? at\b|that price\b|\bthe tone\b", re.I)
 CRITICS = {
     "listener": "sounds most like a real person talking on the phone",
     "haggler": "is most persuasive for the person it speaks for, without making anything up",
@@ -119,6 +122,12 @@ class Teacher:
         return [self.words.decode(w).strip() for w in written]
 
 
+def runs(text: str) -> set[tuple[str, ...]]:
+    """Every run of five words, to catch a draft that only repeats what it heard."""
+    words = [w for w in re.findall(r"[a-z']+", text.lower())]
+    return {tuple(words[i : i + 5]) for i in range(len(words) - 4)}
+
+
 def question(prompt: str) -> str:
     return prompt.split("task: speak\n")[1].split("<|im_end|>")[0]
 
@@ -157,15 +166,23 @@ def main() -> None:
                     longest=56,
                 )
                 good: dict[int, list[tuple[str, str]]] = {}
-                for n, draft in enumerate(drafts):
-                    i, writer = live[n // len(WRITERS)], list(WRITERS)[n % len(WRITERS)]
-                    draft = " ".join(draft.strip().strip('"').split())
+                pool = [(live[n // len(WRITERS)], list(WRITERS)[n % len(WRITERS)], d) for n, d in enumerate(drafts)]
+                for i in live:
+                    g, move = games[i], games[i].history[turn]
+                    tone, past = g.styles[move.role], g.history[:turn]
+                    pool += [(i, "phrases", compose(rng, g.listing, move, tone, past)) for _ in range(OWN)]
+                rng.shuffle(pool)  # The first letter must not always be the same writer.
+                for i, writer, draft in pool:
+                    draft = " ".join(draft.replace("\u2014", ", ").replace("\u2019", "'").replace(" ,", ",").strip().strip('"').split())
                     g, move = games[i], games[i].history[turn]
                     needed = MARKS[: 1 + bool(move.alternative)] if move.action != "walk" else ()
                     problem = check_line(fill(draft, move), g.listing, move, g.history[:turn])
                     if any(draft.count(m) != (m in needed) for m in MARKS):
                         problem = problem or "wrong places"
-                    if not 5 <= len(draft.split()) <= 40:
+                    draft_runs, heard_runs = runs(draft), runs(heard[i])
+                    if STIFF.search(draft) or re.search(r"[.!?]\S", draft) or draft_runs & heard_runs:
+                        problem = problem or "stiff or copied"
+                    if not 4 <= len(draft.split()) <= 40:
                         problem = problem or "length"
                     counts[f"{writer}: {problem or 'ok'}"] += 1
                     if not problem and draft not in [d for _, d in good.get(i, [])]:
@@ -176,13 +193,13 @@ def main() -> None:
                     [
                         question(asks[i])
                         + "\n\n"
-                        + "\n".join(f"{'ABC'[k]}: {d}" for k, (_, d) in enumerate(good[i]))
+                        + "\n".join(f"{'ABCD'[k]}: {d}" for k, (_, d) in enumerate(good[i]))
                         + f"\n\nWhich draft {aim}? Reply with its letter."
                         for i in vote
                         for aim in CRITICS.values()
                     ],
                     longest=1,
-                    choices=letters[:3],
+                    choices=letters[:4],
                 ) if vote else []
                 for i in live:
                     if i not in good:

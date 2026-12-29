@@ -171,7 +171,18 @@ def option_words(option: Option, issue: Issue) -> list[str]:
     label = [
         w for w in re.findall(r"[a-z]+", option.label.lower()) if len(w) > 3 and w not in others
     ]
-    ignore = {"buyer", "seller", "with", "pickup", "included"}
+    ignore = {
+        "buyer",
+        "seller",
+        "with",
+        "pickup",
+        "included",
+        "this",
+        "that",
+        "next",
+        "just",
+        "item",
+    }
     return [option.id.replace("_", " "), *option.keywords, *(w for w in label if w not in ignore)]
 
 

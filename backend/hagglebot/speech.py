@@ -146,7 +146,8 @@ def local_prompt(
     elif mine and mine[-1].terms == move.terms and not move.alternative:
         act = f"stay at {terms('PRICE', move.terms, before)}"
     elif not mine:
-        act = f"open at {terms('PRICE', move.terms, None)}"
+        ask = "ask for" if move.role == "seller" else "offer to pay"
+        act = f"{ask} {terms('PRICE', move.terms, None)}"
     else:
         act = f"offer {terms('PRICE', move.terms, before)}"
     if move.alternative:
