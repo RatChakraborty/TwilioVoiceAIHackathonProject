@@ -26,7 +26,8 @@
    acceptance of terms that weren't offered.
 4. The same model writes the line. It sees the move, the public listing and the last line spoken, but no
    amounts at all. It writes PRICE where the amount goes, and code fills it in. A line that names the
-   wrong pickup day, makes a claim or repeats an earlier one is written again once. After that a
+   wrong pickup day, makes a claim, talks like the other side or
+   repeats an earlier one is written again once. After that a
    written line is used.
 5. `room.py` sends the line to both phones and prepares the next one while people listen.
 
@@ -57,6 +58,10 @@ hear the audio. In the browser, the speech button uses the browser maker's servi
 
 Vague requests also work without the model. "Go a bit lower" moves the next offer by a set step,
 and an offer that was already made is never made worse.
+
+When the model is unsure of any word in its answer, the agent checks first: "Do you want me to go
+higher?" A doubtful yes to a deal is asked again. A grammar limits the model to codes that exist and to
+options that are on offer.
 
 An amount counts only if a rule-based parser also heard it, so a language model cannot invent one.
 

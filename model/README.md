@@ -20,9 +20,10 @@ over.
 ./pipeline.sh /path/to/work
 ```
 
-It takes about four hours on four processor cores with 15 GB of memory, without a graphics card.
+It takes about five hours on four processor cores with 15 GB of memory, without a graphics card.
 
-1. **Listening** (`make_data.py`) builds 34,000 briefs and whispers with the right answer for each.
+1. **Listening** (`make_data.py`, `more_words.py`) builds 34,000 briefs and whispers with the right answer
+   for each. One in five of the phrases in `more_words.py` is kept out, to test on unseen wording.
 2. **Self-play** (`tactics.py`) plays thousands of haggles, tries every open tactic at random points
    and keeps the one that ended best.
 3. **Debate** (`lines.py`) has agents argue over how to say each move. A larger open model, Qwen3-4B
@@ -50,4 +51,6 @@ is worth.
   scored once, on the finished model.
 - The phrase bank and the debate share a style, and the model picks that style up. `check.py --trained`
   shows how many openings are its own.
+- We also had the larger model reword the instructions. It misjudged too many of its own sentences, so
+  that step was dropped.
 - Self-play improved results by only a small amount over the engine's own plan. Its value is variety.

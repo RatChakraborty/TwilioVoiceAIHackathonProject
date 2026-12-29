@@ -293,7 +293,8 @@ cd backend && LOCAL_MODEL_PATH=/full/path/to/the/file.gguf uv run python -m hagg
 
 **Pass:** over three calls the lines sound varied and react to each other, every price you hear matches
 the chart, and `local model gave no answer` is rare in the log. Also whisper something looser, such as "I could
-grab it tonight if that helps".
+grab it tonight if that helps". When the agent isn't sure, it asks "Do you want me to...?" and does nothing
+until you answer.
 
 **If not:** `local whisper model did not load` means a wrong path or a missing install. `gave no answer:
 TimeoutError` means the computer is too slow. `local line rejected` means our safety check caught a
