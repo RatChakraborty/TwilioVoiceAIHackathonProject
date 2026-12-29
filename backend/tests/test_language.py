@@ -165,6 +165,26 @@ def test_option_answers(text, acceptable, preferred):
     assert {w.option for w in wishes if w.preferred} == preferred
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "don't tell them I'm in a hurry",
+        "Please do not let them know I'm moving on Friday",
+        "never tell the seller I love it",
+        "you can't tell him that I already sold my old one",
+    ],
+)
+async def test_a_secret_is_not_passed_on(text):
+    assert by_rule(text, LISTING, "buyer").remark == ""
+    model = fake_model(json.dumps({"remark": "My client is in a hurry"}))
+    assert (await Listener(model).hear(text, LISTING, "buyer")).remark == ""
+
+
+def test_a_refusal_in_another_clause_does_not_block_a_remark():
+    heard = by_rule("I can't do Saturday, but tell them I have a truck", LISTING, "buyer")
+    assert heard.remark == "My client has a truck"
+
+
 async def test_model_cannot_invent_an_amount():
     model = fake_model(json.dumps({"limit_minor": 99_900, "counter_minor": 21_000}))
     heard = await Listener(model).hear("offer 210", LISTING, "buyer")
