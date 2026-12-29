@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .call import Call
 from .config import Settings
-from .custom import TermError, TermInput, build_issues, check_public
+from .custom import TermError, TermInput, build_issues, check_claims, check_public
 from .deals import Deal, Deals, Payment, Person, valid_email
 from .domain import MAX_MINOR, Listing, Mandate, Role, Style
 from .handoff import HandoffError
@@ -182,8 +182,8 @@ def create_app(settings: Settings | None = None, deals: Deals | None = None) -> 
     @app.post("/api/deals", status_code=201)
     async def create(data: ListingInput):
         listing = Listing(
-            title=" ".join(data.title.split()),
-            description=data.description.strip(),
+            title=check_claims(" ".join(data.title.split())),
+            description=check_claims(data.description.strip()),
             asking_minor=data.asking_minor,
             issues=build_issues(data.standard, data.terms),
             facts=[check_public(f.strip()) for f in data.facts if f.strip()],

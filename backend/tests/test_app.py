@@ -394,6 +394,14 @@ def test_custom_listing(client):
     assert bad.status_code == 409
 
 
+def test_a_listing_cannot_claim_rival_buyers(client):
+    body = {"title": "iPhone 15 Pro Max", "asking_minor": 25_000}
+    assert client.post("/api/deals", json=body).status_code == 201
+    for claim in ({"description": "Another buyer wants it"}, {"title": "Desk, going fast"}):
+        refused = client.post("/api/deals", json={**body, **claim})
+        assert refused.status_code == 409 and "reword" in refused.json()["detail"]
+
+
 def test_market_finds_the_best_of_several_sellers_and_closes_one(client):
     body = {**BUYER, "values": {**BUYER["values"], "handoff": {"collect": 0, "deliver": 1_000}}}
     body["email"] = "sam@example.com"
