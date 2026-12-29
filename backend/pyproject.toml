@@ -13,7 +13,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=8.3", "pytest-asyncio>=0.24", "hypothesis>=6.115", "ruff>=0.8"]
+test = ["pytest>=8.3", "pytest-asyncio>=0.24", "pytest-cov>=6", "hypothesis>=6.115", "ruff>=0.8"]
+# Runs the trained whisper model on this server. Compiles from source, so it needs cmake and gcc.
+local = ["llama-cpp-python>=0.3.38"]
 
 [build-system]
 requires = ["hatchling"]

@@ -16,6 +16,7 @@ from .handoff import Handoff, HandoffError
 from .leg import Timing
 from .listen import Listener
 from .llm import Model
+from .local_model import LocalModel
 from .mailer import ADDRESS, Mailer, compose, compose_closing
 from .market import KEEP_SECONDS, Market
 from .payments import Hold, PaymentError, Payments, SimulatedPayments, StripePayments
@@ -24,6 +25,7 @@ from .room import Room
 from .samples import SAMPLES
 from .speech import Speaker
 from .store import Store
+from .strategy import Strategist
 from .table import Table, TableError
 
 log = logging.getLogger(__name__)
@@ -107,7 +109,10 @@ class Deals:
     ):
         self.settings = settings
         self.model = model or Model(settings)
-        self.listener, self.speaker = Listener(self.model), Speaker(self.model)
+        self.local = LocalModel(settings.local_model_path, settings.local_model_threads)
+        self.listener = Listener(self.model, self.local)
+        self.speaker = Speaker(self.model, self.local)
+        self.strategist = Strategist(self.local)
         self.payments = payments or (
             StripePayments(settings.stripe_secret_key, allow_live=settings.live_payments)
             if settings.stripe_secret_key
@@ -300,6 +305,7 @@ class Deals:
                 on_change=lambda event: self.changed(deal),
                 settle=lambda: self.settle(deal),
                 timing=self.timing,
+                strategist=self.strategist,
             )
         return deal.room
 

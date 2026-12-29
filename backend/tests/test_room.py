@@ -325,3 +325,41 @@ async def test_difficult_callers_never_break_a_promise():
     result = await many(120, seed=5_000)
     assert result["broken_promises"] == {}
     assert result["endings"]["ACCEPTED"] > 5
+
+
+async def test_a_crash_mid_haggle_ends_without_a_deal():
+    buyer, seller = Phone("buyer"), Phone("seller")
+    room = build(buyer, seller)
+
+    async def broken(*_, **__):
+        raise RuntimeError("boom")
+
+    room.speaker.say = broken
+    table = await finish(room)
+    assert table.status == "CANCELLED"
+    for phone in (buyer, seller):
+        assert "Nothing was agreed" in phone.lines[-1] and phone.log[-1][0] == "end"
+
+
+async def test_an_unclear_answer_to_the_terms_is_asked_again():
+    buyer, seller = Phone("buyer"), Phone("seller")
+    room = build(buyer, seller)
+    # The room ignores an answer that comes sooner than a person could give one.
+    buyer.seconds = seller.seconds = 0.02
+    buyer.when("Do you accept", "hmm, what a day")
+    buyer.when("yes or a no", "yes")
+    seller.when("Do you accept", "yes")
+    table = await finish(room)
+    assert table.status == "ACCEPTED" and any("yes or a no" in line for line in buyer.lines)
+
+
+async def test_a_broken_line_does_not_stop_the_other_person():
+    async def dead(_):
+        raise ConnectionError
+
+    seller = Phone("seller")
+    room = build(seller, hands_off=("buyer",))
+    room.join(Leg("buyer", dead, FAST))
+    seller.when("Do you accept", "yes")
+    table = await finish(room)
+    assert table.status == "ACCEPTED" and not room.legs["buyer"].open

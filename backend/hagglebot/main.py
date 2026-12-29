@@ -104,6 +104,7 @@ def create_app(settings: Settings | None = None, deals: Deals | None = None) -> 
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        await asyncio.to_thread(deals.local.load)
         await deals.restore()
         yield
         await deals.close()
@@ -159,6 +160,7 @@ def create_app(settings: Settings | None = None, deals: Deals | None = None) -> 
             "payments": deals.payments.name,
             "email": settings.mail_ready,
             "model": settings.llm_ready,
+            "private_whispers": deals.local.ready,
             "samples": {k: make()[0].model_dump() for k, make in SAMPLES.items()},
         }
 

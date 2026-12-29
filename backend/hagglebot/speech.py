@@ -7,10 +7,17 @@ written template is used if the check fails.
 
 import logging
 import random
+import re
+from collections import deque
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 from .domain import Listing, Move, Role, Style, Terms, describe_package, dollars
-from .guard import check_speech
+from .guard import MONEY, check_options, check_speech
 from .llm import Model, ModelUnavailable
+
+if TYPE_CHECKING:
+    from .local_model import LocalModel
 
 log = logging.getLogger(__name__)
 
@@ -115,10 +122,83 @@ def public_text(listing: Listing, move: Move) -> str:
     return " ".join([listing.title, listing.description, *listing.facts, *phrases, move.remark])
 
 
+MARKS = ("PRICE", "OTHER")
+SENTENCE = re.compile(r"(?<=[.!?])\s+")
+
+
+def local_prompt(
+    listing: Listing, move: Move, style: Style, history: list[Move], they_said: str
+) -> str:
+    """The question for the local model. It holds no figures from the haggle.
+
+    The model writes PRICE where an amount belongs and `fill` puts the real one in, so it can't get
+    an amount wrong.
+    """
+    mine = [m for m in history if m.role == move.role]
+    before = history[-1].terms if history and mine else None
+
+    def terms(mark: str, terms: Terms, against: Terms | None) -> str:
+        package = describe_package(listing, terms.options, against.options if against else None)
+        return f"{mark} with {package}" if package else mark
+
+    if move.action == "walk":
+        act = "leave without a deal"
+    elif move.action == "accept":
+        act = f"accept {terms('PRICE', move.terms, None)}"
+    elif mine and mine[-1].terms == move.terms and not move.alternative:
+        act = f"stay at {terms('PRICE', move.terms, before)}"
+    elif not mine:
+        ask = "ask for" if move.role == "seller" else "offer to pay"
+        act = f"{ask} {terms('PRICE', move.terms, None)}"
+    else:
+        act = f"offer {terms('PRICE', move.terms, before)}"
+    if move.alternative:
+        act += f", or {terms('OTHER', move.alternative, move.terms)}"
+    clean = {"heard": they_said, "pass on": move.remark}
+    clean = {
+        k: re.sub(r"[<>|\n]", " ", MONEY.sub("that price", v)).strip() for k, v in clean.items()
+    }
+    facts = " ".join([listing.description, *listing.facts])[:240]
+    return (
+        "<|im_start|>user\n"
+        f"task: speak\nfor: {move.role}\ntone: {style}\nitem: {listing.title}\nfacts: {facts}\n"
+        f"heard: {clean['heard'][:240] or 'nothing yet'}\nmove: {act}\n"
+        f"pass on: {clean['pass on'] or 'nothing'}<|im_end|>\n<|im_start|>assistant\n"
+    )
+
+
+def fill(line: str, move: Move) -> str:
+    """Put the decided amounts where the model left room for them."""
+    for mark, terms in zip(MARKS, (move.terms, move.alternative), strict=True):
+        if terms:
+            line = line.replace(f"${mark}", mark).replace(mark, dollars(terms.price_minor))
+    return " ".join(line.strip().strip('"').split())
+
+
+def check_line(line: str, listing: Listing, move: Move, history: list[Move]) -> str | None:
+    """Everything that can stop a generated line from being spoken."""
+    spoke = any(m.role == move.role for m in history)
+    before = history[-1].terms if spoke else None
+    if any(mark in line for mark in MARKS):
+        return "unfilled amount"
+    return check_speech(line, move, public_text(listing, move)) or check_options(
+        line, move, listing, before
+    )
+
+
+def fresh(line: str, earlier: Sequence[str]) -> str:
+    """Leave out remarks already made on this call. A sentence with an amount always stays."""
+    said = {s.lower() for text in earlier for s in SENTENCE.split(text)}
+    kept = [s for s in SENTENCE.split(line) if "$" in s or s.lower() not in said]
+    return " ".join(kept) or line
+
+
 class Speaker:
-    def __init__(self, model: Model):
-        self.model = model
-        self.rejected = 0
+    def __init__(self, model: Model, local: "LocalModel | None" = None):
+        self.model, self.local = model, local
+        # Where lines came from, so we can say honestly how much of a call the model wrote.
+        self.written = self.rejected = self.backup = 0
+        self.said: deque[str] = deque(maxlen=40)
 
     async def say(
         self,
@@ -128,14 +208,41 @@ class Speaker:
         history: list[Move],
         they_said: str,
         seed: int = 0,
+        earlier: Sequence[str] = (),
     ) -> str:
-        """`history` is the table before this move."""
+        """`history` is the table before this move and `earlier` is every line of this call so far."""
+        line = await self._line(listing, move, style, history, they_said, seed)
+        return fresh(line, earlier)
+
+    async def _line(
+        self,
+        listing: Listing,
+        move: Move,
+        style: Style,
+        history: list[Move],
+        they_said: str,
+        seed: int,
+    ) -> str:
         public = public_text(listing, move)
         fallback = template(listing, move, style, history, seed)
         if check_speech(fallback, move, public):
             # Only a remark can make a template unsafe, so drop it.
             move = move.model_copy(update={"remark": ""})
             fallback = template(listing, move, style, history, seed)
+        if self.local and self.local.ready:
+            question = local_prompt(listing, move, style, history, they_said)
+            said = {m.lower() for m in self.said}
+            for heat in (0.7, 0.9):
+                line = fill(await self.local.say(question, heat), move)
+                problem = "nothing" if not line else check_line(line, listing, move, history)
+                if not problem and line.lower() not in said:
+                    self.written += 1
+                    self.said.append(line)
+                    return line
+                self.rejected += 1
+                log.info("local line rejected: %s", problem or "said before")
+            self.backup += 1
+            return fallback
         try:
             line = await self.model.text(
                 SYSTEM, self._brief(listing, move, style, history, they_said)
@@ -143,7 +250,7 @@ class Speaker:
         except ModelUnavailable:
             return fallback
         line = " ".join(line.strip().strip('"').split())
-        if check_speech(line, move, public):
+        if check_line(line, listing, move, history):
             self.rejected += 1
             log.info("model line rejected, using a written one (%s so far)", self.rejected)
             return fallback
