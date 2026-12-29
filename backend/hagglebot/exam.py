@@ -167,7 +167,9 @@ if __name__ == "__main__":
         "--failures", action="store_true", help="list every case that was not right"
     )
     parser.add_argument("--final", action="store_true", help="use the exam that was kept back")
-    parser.add_argument("--at-least", type=float, help="fail unless the trained model gets this right")
+    parser.add_argument(
+        "--at-least", type=float, help="fail unless the trained model gets this right"
+    )
     parser.add_argument("--unasked-at-most", type=float, default=1.0, help="and this limit is kept")
     args = parser.parse_args()
     report = asyncio.run(main(args.failures, FINAL_CASES if args.final else CASES))
