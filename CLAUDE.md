@@ -8,9 +8,10 @@ carries over PACT's principles and keeps compatible field names so the two can m
 
 ## Rules the code must keep
 
-1. Code decides every number. The language model only turns decisions into speech and speech into
-   structured input.
-2. The model that speaks never receives a private limit.
+1. Code decides every number. Our model turns speech into structured input, picks a tactic by name from
+   a menu that code has already priced, and words the line with PRICE where the amount goes.
+2. A question about a line or a tactic never holds a private limit. Whispers and briefs go only to the
+   local model when there is one, and never to an outside model.
 3. Every move passes `guard.check_move` before it is spoken or stored.
 4. A deal needs approval of the same version and digest from both sides. In hands-off mode the
    approval is the mandate that the person confirmed beforehand.
@@ -29,8 +30,12 @@ cd backend && uv sync --extra test && uv run pytest -q
 cd backend && uv run python -m hagglebot.play
 cd backend && uv run python -m hagglebot.rehearse --calls 300
 cd backend && uv run uvicorn hagglebot.main:app --reload
+cd backend && LOCAL_MODEL_PATH=... uv run python -m hagglebot.exam --failures
 cd frontend && npm ci && npm run build
 ```
+
+`model/` holds the training pipeline. `--final` runs the exam that was kept back. Never tune training
+data against it.
 
 ## Git policy
 

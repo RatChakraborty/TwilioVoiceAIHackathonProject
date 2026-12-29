@@ -16,13 +16,19 @@
 
 ## One turn
 
-1. `engine.py` chooses a move from the haggle so far, that side's private mandate and an estimate of
-   where the other side will stop.
-2. `guard.check_move` rejects any move outside the mandate, any offer that goes backwards and any
+1. `engine.py` works out a short menu of tactics from the haggle so far, that side's private mandate and
+   an estimate of where the other side will stop: hold, give a little, give a lot, take the offer, or
+   its own steady plan. Each one is already a price inside the limit.
+2. Our trained model picks a tactic by name. It sees the public offers, the style and one word for how
+   much room is left, such as "near". It never sees the limit. Without the model, the steady plan is
+   used.
+3. `guard.check_move` rejects any move outside the mandate, any offer that goes backwards and any
    acceptance of terms that weren't offered.
-3. `speech.py` asks the language model for a line. The model sees the move, the public listing and
-   the last line spoken. If the model is slow, missing or breaks a rule, a written line is used.
-4. `room.py` sends the line to both phones and prepares the next one while people listen.
+4. The same model writes the line. It sees the move, the public listing and the last line spoken, but no
+   amounts at all. It writes PRICE where the amount goes, and code fills it in. A line that names the
+   wrong pickup day, makes a claim or repeats an earlier one is written again once. After that a
+   written line is used.
+5. `room.py` sends the line to both phones and prepares the next one while people listen.
 
 If the agents run out of turns, a neutral host proposes the fairest terms that both mandates allow.
 It announces them as a suggestion, and each person can still say no.
@@ -43,7 +49,13 @@ away, because the instruction may change it. If the exchange lasts longer than t
 other person hears "One moment, I'm checking with my client." Raising a limit needs a second yes.
 Noise with no words resumes after a few seconds.
 
-Vague requests work without the language model. "Go a bit lower" moves the next offer by a set step,
+Our model turns each whisper into a short code such as `counter=210 want=b`, and `shorthand.py` turns
+that into structured fields. The same goes for answers in the brief. The model runs inside our own
+server. When it is set up, nothing a person tells their agent in private is sent to an AI company, even
+if a cloud model is configured too. On a phone call, Twilio and its speech recognition provider still
+hear the audio. In the browser, the speech button uses the browser maker's service.
+
+Vague requests also work without the model. "Go a bit lower" moves the next offer by a set step,
 and an offer that was already made is never made worse.
 
 An amount counts only if a rule-based parser also heard it, so a language model cannot invent one.

@@ -83,22 +83,31 @@ class Teacher:
         return self.starts[rules]
 
     @torch.inference_mode()
-    def ask(self, rules: str, questions: list[str], longest: int, choices: list[int] | None = None):
-        """Sampled replies, or the likeliest of `choices` as the first word of the reply."""
+    def ask(self, rules: str, scenes: list[str], endings: list[str], longest: int, choices: list[int] | None = None):
+        """One reply for each scene with each ending: sampled words, or the likeliest of `choices`.
+
+        Everyone who looks at a scene shares one reading of it, which is most of the work.
+        """
         ahead, saved = self.start(rules)
-        tails = [
-            self.ids(f"{q}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n") for q in questions
-        ]
-        size, wide = len(tails), max(map(len, tails))
+        heads = [self.ids(f"{scene}\n\n") for scene in scenes]
+        size, wide = len(heads), max(map(len, heads))
         cache = DynamicCache()
         for index, (keys, values) in enumerate(saved):
             cache.update(keys.expand(size, -1, -1, -1), values.expand(size, -1, -1, -1), index)
-        tokens = torch.tensor([[self.end] * (wide - len(t)) + t for t in tails])
-        mask = torch.tensor([[1] * ahead + [0] * (wide - len(t)) + [1] * len(t) for t in tails])
+        tokens = torch.tensor([[self.end] * (wide - len(h)) + h for h in heads])
+        mask = torch.tensor([[1] * ahead + [0] * (wide - len(h)) + [1] * len(h) for h in heads])
         places = mask.cumsum(-1)[:, ahead:] - 1
-        out = self.model(
-            tokens, attention_mask=mask, position_ids=places, past_key_values=cache, use_cache=True, logits_to_keep=1
-        )
+        self.model(tokens, attention_mask=mask, position_ids=places, past_key_values=cache, use_cache=True, logits_to_keep=1)
+        close = "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+        tails = [self.ids(ending + close) for ending in endings]
+        short = max(map(len, tails))
+        cache.batch_repeat_interleave(len(tails))
+        size *= len(tails)
+        tokens = torch.tensor([[self.end] * (short - len(t)) + t for t in tails]).repeat(len(heads), 1)
+        more = torch.tensor([[0] * (short - len(t)) + [1] * len(t) for t in tails]).repeat(len(heads), 1)
+        mask = torch.cat([mask.repeat_interleave(len(tails), 0), more], -1)
+        places = mask.cumsum(-1)[:, -short:] - 1
+        out = self.model(tokens, attention_mask=mask, position_ids=places, past_key_values=cache, use_cache=True, logits_to_keep=1)
         scores = out.logits[:, -1].float()
         if choices:
             return [int(i) for i in scores[:, choices].argmax(-1)]
@@ -155,16 +164,12 @@ def main() -> None:
                 for i in live:
                     g, move = games[i], games[i].history[turn]
                     asks[i] = local_prompt(g.listing, move, g.styles[move.role], g.history[:turn], heard[i])
-                drafts = teacher.ask(
-                    RULES,
-                    [
-                        question(asks[i]).replace(f"tone: {(s := games[i].styles[games[i].history[turn].role])}", f"tone: {TONE[s]}")
-                        + f"\n\n{taste} Reply with the line only."
-                        for i in live
-                        for taste in WRITERS.values()
-                    ],
-                    longest=56,
-                )
+                scenes = []
+                for i in live:
+                    tone = games[i].styles[games[i].history[turn].role]
+                    scenes.append(question(asks[i]).replace(f"tone: {tone}", f"tone: {TONE[tone]}"))
+                tastes = [f"{taste} Reply with the line only." for taste in WRITERS.values()]
+                drafts = teacher.ask(RULES, scenes, tastes, longest=46)
                 good: dict[int, list[tuple[str, str]]] = {}
                 pool = [(live[n // len(WRITERS)], list(WRITERS)[n % len(WRITERS)], d) for n, d in enumerate(drafts)]
                 for i in live:
@@ -188,19 +193,16 @@ def main() -> None:
                     if not problem and draft not in [d for _, d in good.get(i, [])]:
                         good.setdefault(i, []).append((writer, draft))
                 vote = [i for i in good if len(good[i]) > 1]
-                votes = teacher.ask(
-                    "You judge drafts of one spoken line in a phone haggle. Reply with one letter only.",
-                    [
-                        question(asks[i])
-                        + "\n\n"
+                votes = []
+                if vote:
+                    shown = [
+                        f"{question(asks[i])}\n\n"
                         + "\n".join(f"{'ABCD'[k]}: {d}" for k, (_, d) in enumerate(good[i]))
-                        + f"\n\nWhich draft {aim}? Reply with its letter."
                         for i in vote
-                        for aim in CRITICS.values()
-                    ],
-                    longest=1,
-                    choices=letters[:4],
-                ) if vote else []
+                    ]
+                    aims = [f"Which draft {aim}? Reply with its letter." for aim in CRITICS.values()]
+                    judge = "You judge drafts of one spoken line in a phone haggle. Reply with one letter only."
+                    votes = teacher.ask(judge, shown, aims, 1, letters[:4])
                 for i in live:
                     if i not in good:
                         heard[i] = ""

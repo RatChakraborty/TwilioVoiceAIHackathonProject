@@ -271,25 +271,34 @@ Do one at a time, restarting the server and testing after each.
 
 ### Language model
 
-Any provider with an OpenAI-compatible API works. Choose a fast model that answers without a long
-thinking step, because callers are waiting and the server gives up after 4 seconds.
+Our own small model runs inside the server, so there is no key and no account. You need the trained
+`.gguf` file, which is about 640 MB and is not in the repository. Ask Rat for it.
 
-```
-LLM_BASE_URL=https://api.example.com/v1
-LLM_API_KEY=
-LLM_MODEL=
+```bash
+cd backend && uv sync --extra test --extra local
 ```
 
-`LLM_BASE_URL` is the part of the provider's address before `/chat/completions`. Set a spending limit
-with the provider first.
+The install compiles the engine, so it needs a C++ compiler and CMake and takes a few minutes. Then
+set the path in `.env` and restart the server:
+
+```
+LOCAL_MODEL_PATH=/full/path/to/the/file.gguf
+```
+
+The start page should now say **Your whispers stay here**. Check it before you call:
+
+```bash
+cd backend && LOCAL_MODEL_PATH=/full/path/to/the/file.gguf uv run python -m hagglebot.exam
+```
 
 **Pass:** over three calls the lines sound varied and react to each other, every price you hear matches
-the chart, and `model call failed` is rare in the log. Also whisper something looser, such as "I could
+the chart, and `local model gave no answer` is rare in the log. Also whisper something looser, such as "I could
 grab it tonight if that helps".
 
-**If not:** `model call failed` with 401 means a bad key, 402 means no balance, and a timeout means the
-model is too slow. `model line rejected` means our safety check caught a line, which is fine now and
-then. If it happens on most lines, try another model.
+**If not:** `local whisper model did not load` means a wrong path or a missing install. `gave no answer:
+TimeoutError` means the computer is too slow. `local line rejected` means our safety check caught a
+line, which is fine now and then. Write down any whisper it misread, word for word. Those are the most
+useful thing you can send back, because we can train on more of that kind.
 
 ### Stripe, in test mode
 
