@@ -171,6 +171,8 @@ class Call:
             )
         while not room.done.is_set():
             text, said_at = await self.inbox.get()
+            if not self._in_room:
+                return  # The person picked up on another phone, and that one speaks for them.
             await room.hear(self.role, text, said_at)
 
     async def closed(self) -> None:
