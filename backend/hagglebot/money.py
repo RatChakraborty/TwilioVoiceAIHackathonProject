@@ -42,6 +42,7 @@ TENS = {
 SCALES = {"hundred": 100, "hundo": 100, "thousand": 1000, "grand": 1000}
 # "Two and a quarter" is 225.
 PARTS = {"quarter": 25, "half": 50}
+COUPLE = re.compile(r"\bcouple(?:\s+of)?\s+$", re.IGNORECASE)
 WORDS = {*UNITS, *TENS, *SCALES}
 
 DIGITS = re.compile(
@@ -69,23 +70,21 @@ CLOCK = re.compile(
 
 
 def words_to_number(tokens: list[str]) -> int | None:
-    """Convert number words. "two thirty" is 230, "two ten" is 210 and "two oh five" is 205."""
+    """Convert number words. "two thirty" is 230, "twelve fifty" 1250 and "two oh five" 205."""
     if not tokens or tokens[0] in SCALES:
         tokens = ["one", *tokens]
     total, current = 0, 0
     for index, token in enumerate(tokens):
-        short = 0 < current < 10 and index == 1
         if token == "oh":
             current *= 100  # "two oh five"
         elif token in PARTS:
             current = current * 100 + PARTS[token]
-        elif token in UNITS:
-            # "two ten" is 210, but "two" and "five" on their own don't add up to a price.
-            spoken_short = short and UNITS[token] >= 10
-            current = current * 100 + UNITS[token] if spoken_short else current + UNITS[token]
-        elif token in TENS:
-            spoken_short = 0 < current < 10 and not any(t in SCALES for t in tokens[:index])
-            current = current * 100 + TENS[token] if spoken_short else current + TENS[token]
+        elif token in UNITS or token in TENS:
+            value = UNITS.get(token) or TENS.get(token, 0)
+            # A small number right before a two-digit one stands for hundreds.
+            before = UNITS.get(tokens[index - 1], 0) if index else 0
+            spoken_short = 0 < before < 20 and value >= 10 and not (before >= 10 and token in UNITS)
+            current = current * 100 + value if spoken_short else current + value
         elif token in ("hundred", "hundo"):
             current = max(1, current) * 100
         else:
@@ -137,6 +136,8 @@ def _close(text: str, run: list, following: str, found: list[tuple[int, int]]) -
     if not words:
         return
     value = words_to_number(words)
+    if words[0] in SCALES and COUPLE.search(text[: run[0][1]]):
+        value *= 2
     # A lone small word such as "one" is almost never a price.
     big_enough = value >= 20 or following in ("dollar", "dollars", "bucks")
     if big_enough and not NOT_MONEY.match(text[run[-1][2] :]):

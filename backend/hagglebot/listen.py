@@ -407,7 +407,7 @@ class Listener:
         """The local model decides what was meant. The rules keep it from going too far."""
         if heard.answer == "yes" and NO.search(FRIENDLY_NO.sub("", text)):
             heard.answer = None  # Nobody is charged on a doubtful yes, so ask again.
-        if ASKING.search(text) and rules.answer is None:
+        if ASKING.search(FRIENDLY_NO.sub("", text)) and rules.answer is None:
             # "Should I take it?" is a question for the agent.
             heard.answer, heard.accept = None, False
         if tell:
