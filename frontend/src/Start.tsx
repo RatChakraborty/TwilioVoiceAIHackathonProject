@@ -59,7 +59,7 @@ export function Home({ config }: { config: Config }) {
             onChange={(e) => setEmail(e.target.value)}
           />
         </label>
-        {problem && <p className="problem">{problem}</p>}
+        {problem && <p className="problem" role="alert">{problem}</p>}
       </section>
 
       <section className="panel">
@@ -209,7 +209,7 @@ export function NewDeal() {
           <input name="email" type="email" autoComplete="email" />
         </label>
       </div>
-      {problem && <p className="problem">{problem}</p>}
+      {problem && <p className="problem" role="alert">{problem}</p>}
       <button type="submit">Create the deal</button>
     </form>
   );

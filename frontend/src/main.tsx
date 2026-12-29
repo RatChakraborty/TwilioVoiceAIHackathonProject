@@ -23,7 +23,7 @@ function App() {
 
   const [, page = "", key = ""] = hash.split("/");
   let body = <p className="quiet">Loading…</p>;
-  if (failed) body = <p className="problem">The server isn't answering. Please reload the page.</p>;
+  if (failed) body = <p className="problem" role="alert">The server isn't answering. Please reload the page.</p>;
   else if (config && page === "new") body = <NewDeal />;
   else if (config && page === "market") body = <MarketPage config={config} />;
   else if (config && page === "me") body = <DealPage key={key} token={key} config={config} />;

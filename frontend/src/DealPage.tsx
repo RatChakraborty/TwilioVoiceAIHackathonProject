@@ -11,13 +11,14 @@ const other = (role: Role): Role => (role === "buyer" ? "seller" : "buyer");
 export function DealPage(props: { token?: string; dealId?: string; config: Config }) {
   const { token = "", dealId, config } = props;
   const { view, setView, missing } = useDeal({ token, deal_id: dealId });
+  const phone = usePhone(token);
   const pending = view?.payment?.status === "PENDING";
   useEffect(() => {
     // Back from the card page. The server asks Stripe what really happened.
     if (token && pending) call<View>("/me/hold/refresh", {}, token).then(setView, () => {});
   }, [token, pending, setView]);
 
-  if (missing) return <p className="problem">This link doesn't match a deal.</p>;
+  if (missing) return <p className="problem" role="alert">This link doesn't match a deal.</p>;
   if (!view) return <p className="quiet">Loading…</p>;
   const role = view.viewer === "public" ? null : view.viewer;
   const done = DONE.includes(view.status);
@@ -47,7 +48,8 @@ export function DealPage(props: { token?: string; dealId?: string; config: Confi
           {started ? (
             <>
               <OfferChart view={view} />
-              <Transcript view={view} />
+              {/* On a browser call the handset already announces each line. */}
+              <Transcript view={view} announce={phone.state !== "on"} />
             </>
           ) : role && !view.seated[role] ? (
             <Brief view={view} role={role} token={token} config={config} onDone={setView} />
@@ -55,7 +57,7 @@ export function DealPage(props: { token?: string; dealId?: string; config: Confi
             <Waiting view={view} role={role} />
           )}
         </div>
-        {role && <Handset view={view} token={token} config={config} />}
+        {role && <Handset view={view} token={token} config={config} phone={phone} />}
       </div>
     </>
   );
@@ -190,7 +192,7 @@ function Brief({ view, role, token, config, onDone }: BriefProps) {
           <input name="email" type="email" defaultValue={view.me?.email} autoComplete="email" />
         </label>
       </div>
-      {problem && <p className="problem">{problem}</p>}
+      {problem && <p className="problem" role="alert">{problem}</p>}
       <button type="submit" disabled={busy}>
         {handsOff ? "Let my agent handle it" : "Brief my agent"}
       </button>
@@ -198,10 +200,14 @@ function Brief({ view, role, token, config, onDone }: BriefProps) {
   );
 }
 
-function Transcript({ view }: { view: View }) {
+function Transcript({ view, announce }: { view: View; announce: boolean }) {
   if (!view.lines.length) return null;
   return (
-    <ol className="transcript" aria-label="What the agents said" aria-live="polite">
+    <ol
+      className="transcript"
+      aria-label="What the agents said"
+      aria-live={announce ? "polite" : "off"}
+    >
       {view.lines.map((line) => (
         <li key={line.turn} className={line.role}>
           <span>{line.role === "buyer" ? "Buyer's agent" : "Seller's agent"}</span>
@@ -262,8 +268,14 @@ function Result({ view, token }: { view: View; token: string }) {
   );
 }
 
-function Handset({ view, token, config }: { view: View; token: string; config: Config }) {
-  const phone = usePhone(token);
+interface HandsetProps {
+  view: View;
+  token: string;
+  config: Config;
+  phone: ReturnType<typeof usePhone>;
+}
+
+function Handset({ view, token, config, phone }: HandsetProps) {
   const [text, setText] = useState("");
   const role = view.viewer as Role;
   const mine = role === "buyer" ? "en-US" : "en-GB";
