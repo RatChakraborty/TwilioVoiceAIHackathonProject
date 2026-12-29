@@ -76,7 +76,7 @@ async def tactics(model: LocalModel, held: Path) -> dict:
     right = steady = legal = 0
     for row in rows:
         names = row["prompt"].split("choices: ")[1].split("<|")[0].split()
-        reply = await model._ask(row["prompt"], longest=4)
+        reply, _ = await model._ask(row["prompt"], longest=4)
         legal += reply in names
         right += reply == row["answer"]
         steady += row["answer"] == "steady"
@@ -84,11 +84,19 @@ async def tactics(model: LocalModel, held: Path) -> dict:
     return {"cases": len(rows), **{k: round(v / len(rows), 3) for k, v in share.items()}}
 
 
+async def unseen(model: LocalModel, path: Path) -> dict:
+    """Instructions in wording that was kept out of training."""
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    right = sum([(await model._ask(r["prompt"], longest=40))[0] == r["answer"] for r in rows])
+    return {"cases": len(rows), "right": round(right / len(rows), 3)}
+
+
 async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("model")
     parser.add_argument("held", type=Path)
     parser.add_argument("--trained", type=Path, help="training file, to see how much is original")
+    parser.add_argument("--unseen", type=Path, help="the .unseen.jsonl file from make_data.py")
     parser.add_argument("--lines", type=int, default=250)
     parser.add_argument("--show", type=int, default=0, help="print this many lines")
     args = parser.parse_args()
@@ -101,7 +109,10 @@ async def main() -> None:
         rows = map(json.loads, args.trained.read_text().splitlines())
         known = {opening(r["answer"]) for r in rows if "task: speak" in r["prompt"]}
     spoken = await lines(model, args.lines, args.show, known)
-    print(json.dumps({"lines": spoken, "tactics": await tactics(model, args.held)}, indent=2))
+    scores = {"lines": spoken, "tactics": await tactics(model, args.held)}
+    if args.unseen:
+        scores["unseen_wording"] = await unseen(model, args.unseen)
+    print(json.dumps(scores, indent=2))
 
 
 if __name__ == "__main__":

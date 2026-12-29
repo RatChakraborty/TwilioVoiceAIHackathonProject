@@ -1,6 +1,7 @@
-"""Write made-up whispers with the code the model should answer: `python make_data.py out.jsonl`.
+"""Write made-up whispers with the code the model should answer: `python make_data.py out.jsonl COUNT`.
 
-Every sentence comes from the word banks below, so no real person's words are used. Sentences that
+Every sentence comes from the word banks below and in `more_words.py`, so no real person's words are
+used. One in five of the second set is kept out of training and goes into `out.unseen.jsonl`, to test the model on wording that it has never met. Sentences that
 match or nearly match the hand-written test in `edge_cases.py` are dropped, so the test stays honest.
 """
 
@@ -11,6 +12,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "backend"))
+sys.path.insert(0, str(Path(__file__).parent))
+
+from more_words import MORE
 
 from hagglebot.domain import Issue, Listing, Option
 from hagglebot.edge_cases import CASES
@@ -588,6 +592,23 @@ def finish(scene: Scene, said: str, meant: dict, asked: str) -> dict | None:
     }
 
 
+def add_banks(more: dict[str, list[str]], start: int = 0, step: int = 1, alone: bool = False) -> None:
+    """Add every `step`th sentence from `start`. With `alone` they replace ours."""
+    for name, lines in more.items():
+        lines = lines[start::step] if step > 0 else [x for i, x in enumerate(lines) if (i - start) % -step]
+        if not lines:
+            continue
+        side, _, rest = name.partition(" ")
+        if rest:
+            way, option = rest.split()
+            bank = (OPTIONS if side == "buyer" else SELLER_OPTIONS)[option][way == "refuse"]
+        else:
+            bank = WORDS[name]
+        if alone:
+            bank.clear()
+        bank += lines
+
+
 def words(text: str) -> set[str]:
     return set(re.findall(r"[a-z0-9']+", text.lower()))
 
@@ -616,5 +637,11 @@ def make(count: int, seed: int) -> list[dict]:
 
 if __name__ == "__main__":
     path = Path(sys.argv[1])
+    add_banks(MORE, 4, -5)
     rows = make(int(sys.argv[2]) if len(sys.argv) > 2 else 24_000, seed=1)
     path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    add_banks(MORE, 4, 5, alone=True)
+    new = {line.lower() for lines in MORE.values() for line in lines[4::5]}
+    found = {r["said"].lower().rstrip(".!"): r for r in make(20_000, seed=2)}
+    rows = [found[line] for line in sorted(new & set(found))]
+    path.with_suffix(".unseen.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))

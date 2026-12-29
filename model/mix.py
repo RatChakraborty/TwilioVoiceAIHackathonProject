@@ -43,9 +43,9 @@ def main() -> None:
         return rows
 
     parts = {
-        "hear": load("hear.jsonl")[:13_000],
+        "hear": load("hear.jsonl")[:18_000],
         "tactics": load("tactics.jsonl")[:4_000],
-        "phrases": composed(3_600, 3),
+        "phrases": composed(2_400, 3),
         "debate": load("lines.jsonl"),
     }
     outside = load("outside.jsonl")
@@ -54,8 +54,8 @@ def main() -> None:
         size = min(150, len(rows) // 8)
         held += [{**r, "from": name} for r in rows[:size]]
         del rows[:size]
-    # The debate's winners are the best lines we have, so they are seen three times.
-    mixed = [r for name, rows in parts.items() for r in rows * (3 if name == "debate" else 1)]
+    # The debate's winners are the best lines we have, so they are seen four times.
+    mixed = [r for name, rows in parts.items() for r in rows * (4 if name == "debate" else 1)]
     people = [r for r in outside if r.get("from") == "casino"][:1_600]
     votes = [r for r in outside if r.get("from") == "debate"][:900]
     for name, rows in (("mixed", mixed), ("mixed_outside", [*mixed, *people, *votes]), ("held", held)):

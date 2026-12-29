@@ -1,6 +1,6 @@
 #!/bin/sh
 # The whole training pipeline: ./pipeline.sh FOLDER
-# Takes about four hours on four processor cores with 15 GB of memory. No graphics card is needed.
+# Takes about five hours on four processor cores with 15 GB of memory. No graphics card is needed.
 # Run it with a Python that has torch, transformers, pydantic, pydantic-settings and httpx.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
