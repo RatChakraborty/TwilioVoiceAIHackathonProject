@@ -301,7 +301,10 @@ def mediate(
     low, high = seller.reservation(best), buyer.reservation(best)
     if low > high:
         return None
+    return Terms(price_minor=fair_price(low, high, listing.asking_minor, seed), options=best)
+
+
+def fair_price(low: int, high: int, asking_minor: int, seed: int) -> int:
     price = low + (high - low) * random.Random(seed).uniform(0.25, 0.75)
-    step = step_size(listing.asking_minor)
-    rounded = round(price / step) * step
-    return Terms(price_minor=int(min(max(rounded, low), high)), options=best)
+    step = step_size(asking_minor)
+    return int(min(max(round(price / step) * step, low), high))

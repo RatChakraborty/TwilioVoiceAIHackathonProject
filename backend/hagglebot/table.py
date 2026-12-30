@@ -11,7 +11,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 from .domain import Listing, Mandate, Move, Role, Terms, other, shared_options
-from .engine import MAX_TURNS, Agent, Directive, mediate
+from .engine import MAX_TURNS, Agent, Directive, fair_price, mediate
 from .guard import Blocked, check_move, check_terms, contradicts
 from .integrity import AuditLog, digest
 from .points import next_point
@@ -52,6 +52,8 @@ class Table:
         self.version = 0
         self.terms: Terms | None = None
         self.mediated = False
+        # The host moved an agreed price nearer the middle.
+        self.evened = False
         self.approvals: dict[Role, Approval] = {}
         self.audit = AuditLog()
         # Points made between moves, such as in answer to a question.
@@ -162,11 +164,24 @@ class Table:
         self.directives.pop(move.role, None)
         self.audit.add("move", move.role, move=move.model_dump(exclude_none=True))
         if move.action == "accept":
-            self._propose(move.terms)
+            self._propose(self._even_out(move.terms))
         elif move.action == "walk":
             self._end("walked_away")
         elif len(self.history) >= self.last_turn:
             self._end("out_of_turns") if self.direct else self._mediate()
+
+    def _even_out(self, terms: Terms) -> Terms:
+        """Two strangers in the marketplace should both be glad of the price. If the agents land where one side
+        gets less than a quarter of what there was to gain, the host moves the price nearer the middle."""
+        if self.listing.kind != "service" or self.direct:
+            return terms
+        low = self.mandates["seller"].reservation(terms.options)
+        high = self.mandates["buyer"].reservation(terms.options)
+        if low + (high - low) / 4 <= terms.price_minor <= high - (high - low) / 4:
+            return terms
+        price = fair_price(low, high, self.listing.asking_minor, self.seed)
+        self.evened = price != terms.price_minor
+        return terms.model_copy(update={"price_minor": price})
 
     def _mediate(self) -> None:
         terms = mediate(
@@ -297,6 +312,7 @@ class Table:
             "terms": self.terms.model_dump() if self.terms else None,
             "terms_digest": self.terms_digest,
             "mediated": self.mediated,
+            "evened": self.evened,
             "approvals": {r: a.method for r, a in self.approvals.items()},
             "mandate": mandate.model_dump() if mandate and not mandate.direct else None,
             "direct": self.direct,
@@ -316,6 +332,7 @@ class Table:
             "version": self.version,
             "terms": self.terms.model_dump() if self.terms else None,
             "mediated": self.mediated,
+            "evened": self.evened,
             "approvals": {r: a.model_dump() for r, a in self.approvals.items()},
             "events": self.audit.events,
         }
@@ -332,6 +349,7 @@ class Table:
         table.version = data["version"]
         table.terms = Terms(**data["terms"]) if data["terms"] else None
         table.mediated = data["mediated"]
+        table.evened = data.get("evened", False)
         table.approvals = {r: Approval(**a) for r, a in data["approvals"].items()}
         table.audit = AuditLog(data["events"])
         if not table.audit.verify():

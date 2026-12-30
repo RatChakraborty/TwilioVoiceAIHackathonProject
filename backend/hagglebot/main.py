@@ -7,7 +7,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import Request as HttpRequest
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
@@ -15,13 +16,15 @@ from pydantic import BaseModel, ConfigDict, Field
 from .call import Call
 from .config import Settings
 from .custom import TermError, TermInput, build_issues, check_claims, check_public
-from .deals import Deal, Deals, Payment, Person, valid_email
+from .deals import Deal, Deals, Payment, valid_email
 from .domain import MAX_MINOR, Listing, Mandate, Role, Style
 from .handoff import HandoffError
 from .payments import PaymentError, webhook_is_genuine
+from .people import Person, Profile
 from .phone import CallError, Phone, router
 from .points import tidy
 from .samples import SAMPLES
+from .services import TRADES, Request, Service
 from .table import TableError
 
 logging.basicConfig(level=logging.INFO)
@@ -66,16 +69,31 @@ class MandateInput(Input):
     payment: Payment = "none"
 
 
-class MarketInput(Input):
-    limit_minor: int = Field(ge=100, le=MAX_MINOR)
-    values: dict[str, dict[str, Annotated[int, Field(ge=0, le=MAX_MINOR)]]]
-    style: Style = "friendly"
+class ProfileInput(Input):
+    """One side of the marketplace. Exactly one of `service` and `request` is filled in."""
+
     name: str = Field(default="", max_length=60)
     email: str = Field(default="", max_length=200)
+    # Shown to the other side once a deal is agreed. We never call it.
+    contact: str = Field(default="", max_length=100)
+    service: Service | None = None
+    request: Request | None = None
 
 
-class TakeInput(Input):
-    seller: str = Field(max_length=40)
+class SearchInput(Input):
+    text: str = Field(min_length=3, max_length=300)
+
+
+class PickInput(Input):
+    id: str = Field(max_length=40)
+
+
+class CancelInput(Input):
+    reason: str = Field(default="", max_length=300)
+
+
+class AnswerInput(Input):
+    agree: bool
 
 
 class ContactInput(Input):
@@ -125,11 +143,11 @@ def create_app(settings: Settings | None = None, deals: Deals | None = None) -> 
     @app.exception_handler(PaymentError)
     @app.exception_handler(HandoffError)
     @app.exception_handler(CallError)
-    async def refused(request: Request, error: Exception):
+    async def refused(request: HttpRequest, error: Exception):
         return JSONResponse({"detail": str(error)}, status_code=409)
 
     @app.middleware("http")
-    async def headers(request: Request, call_next):
+    async def headers(request: HttpRequest, call_next):
         if int(request.headers.get("content-length") or 0) > 20_000:
             return JSONResponse({"detail": "request is too large"}, status_code=413)
         response = await call_next(request)
@@ -145,9 +163,6 @@ def create_app(settings: Settings | None = None, deals: Deals | None = None) -> 
         if not found:
             raise HTTPException(401, "this link is not valid")
         return found
-
-    def page_of(deal: Deal, role: Role) -> str:
-        return f"{settings.public_url}/#/me/{deal.people[role].token}"
 
     Me = Annotated[tuple[Deal, Role], Depends(me)]
 
@@ -168,6 +183,7 @@ def create_app(settings: Settings | None = None, deals: Deals | None = None) -> 
             "model": settings.llm_ready,
             "private_whispers": deals.local.ready,
             "samples": {k: make()[0].model_dump() for k, make in SAMPLES.items()},
+            "trades": {k: name for k, (name, _) in TRADES.items()},
         }
 
     @app.post("/api/practice", status_code=201)
@@ -177,17 +193,73 @@ def create_app(settings: Settings | None = None, deals: Deals | None = None) -> 
             await deals.seat_direct(deal, "buyer")
         return {"deal_id": deal.id, "token": deal.people["buyer"].token}
 
-    @app.post("/api/market", status_code=201)
-    async def market(data: MarketInput):
-        """One agent haggles with three simulated sellers at once."""
-        chosen = data.model_dump(exclude={"name", "email"})
-        email = checked_email(data.email)
-        return deals.open_market(Mandate(role="buyer", **chosen), data.name.strip(), email).view()
+    # The marketplace
 
-    @app.post("/api/market/{market_id}/take", status_code=201)
-    async def take(market_id: str, data: TakeInput):
-        deal = await deals.take_from_market(market_id, data.seller)
-        return {"deal_id": deal.id, "token": deal.people["buyer"].token}
+    market = deals.market
+
+    def member(authorization: Annotated[str, Header()] = "") -> Profile:
+        profile = market.by_token(authorization.removeprefix("Bearer ").strip())
+        if not profile:
+            raise HTTPException(401, "this link is not valid")
+        return profile
+
+    Member = Annotated[Profile, Depends(member)]
+
+    def wishes(data: ProfileInput) -> Service | Request:
+        if (data.service is None) == (data.request is None):
+            raise HTTPException(422, "Tell us what you need, or what you offer.")
+        return data.service or data.request
+
+    @app.post("/api/market/search")
+    async def search(data: SearchInput):
+        """Look around in plain words, without a profile."""
+        return market.browse(data.text)
+
+    @app.post("/api/market/profiles", status_code=201)
+    async def join(data: ProfileInput):
+        person = Person(
+            name=data.name.strip(),
+            email=checked_email(data.email),
+            contact=data.contact.strip(),
+        )
+        return {"token": market.join(person, wishes(data)).person.token}
+
+    @app.get("/api/market/me")
+    async def my_profile(profile: Member):
+        return market.view(profile)
+
+    @app.post("/api/market/me")
+    async def change_profile(data: ProfileInput, profile: Member):
+        wants, email = wishes(data), checked_email(data.email)
+        market.change(profile, wants)
+        person = profile.person
+        person.name, person.email = data.name.strip(), email
+        person.contact = data.contact.strip()
+        market.save(profile)
+        return market.view(profile)
+
+    @app.post("/api/market/me/delete")
+    async def delete_profile(profile: Member):
+        market.leave(profile)
+        return {"deleted": True}
+
+    def my_side(deal: Deal, profile: Profile) -> dict:
+        role = "buyer" if profile.kind == "customer" else "seller"
+        return {"deal_id": deal.id, "token": deal.people[role].token}
+
+    @app.post("/api/market/me/haggle", status_code=201)
+    async def haggle(data: PickInput, profile: Member):
+        """Pick a provider, or a customer, and open the haggle."""
+        return my_side(await market.connect(profile, data.id), profile)
+
+    @app.post("/api/market/me/next", status_code=201)
+    async def next_provider(profile: Member):
+        """Move on to the next provider on the list."""
+        if profile.kind != "customer":
+            raise HTTPException(403, "only a customer can do this")
+        if not (deal := await market.move_on(profile)):
+            raise TableError("That was everyone who fits. A higher budget or more days may help.")
+        return my_side(deal, profile)
 
     @app.post("/api/deals", status_code=201)
     async def create(data: ListingInput):
@@ -237,7 +309,7 @@ def create_app(settings: Settings | None = None, deals: Deals | None = None) -> 
     @app.post("/api/me/mandate")
     async def mandate(data: MandateInput, who: Me):
         deal, role = who
-        back = page_of(deal, role)
+        back = deals.page_of(deal, role)
         words = {
             name: [t for p in getattr(data, name) if (t := tidy(p))] for name in ("say", "keep")
         }
@@ -264,7 +336,7 @@ def create_app(settings: Settings | None = None, deals: Deals | None = None) -> 
     @app.post("/api/me/pay")
     async def pay(data: PayInput, who: Me):
         deal = only("buyer", who)
-        await deals.pay_now(deal, data.payment, page_of(deal, "buyer"))
+        await deals.pay_now(deal, data.payment, deals.page_of(deal, "buyer"))
         return deals.view(*who)
 
     @app.post("/api/me/received")
@@ -289,13 +361,24 @@ def create_app(settings: Settings | None = None, deals: Deals | None = None) -> 
         await deals.refund(only("seller", who))
         return deals.view(*who)
 
+    @app.post("/api/me/cancel")
+    async def cancel(data: CancelInput, who: Me):
+        """Call off an agreed deal. A buyer may need the seller's yes once it's paid."""
+        await deals.cancel_order(*who, data.reason.strip())
+        return deals.view(*who)
+
+    @app.post("/api/me/cancel/answer")
+    async def answer_cancel(data: AnswerInput, who: Me):
+        await deals.answer_cancel(only("seller", who), data.agree)
+        return deals.view(*who)
+
     @app.post("/api/me/payout-account")
     async def payout_account(who: Me):
         deal = only("seller", who)
-        return {"url": await deals.payout_account(deal, page_of(deal, "seller"))}
+        return {"url": await deals.payout_account(deal, deals.page_of(deal, "seller"))}
 
     @app.post("/stripe/webhook")
-    async def stripe_webhook(request: Request):
+    async def stripe_webhook(request: HttpRequest):
         """A nudge to look again. The state always comes from asking Stripe, not from this body."""
         payload = await request.body()
         signature = request.headers.get("stripe-signature", "")

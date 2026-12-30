@@ -423,30 +423,3 @@ def test_a_listing_cannot_claim_rival_buyers(client):
     for claim in ({"description": "Another buyer wants it"}, {"title": "Desk, going fast"}):
         refused = client.post("/api/deals", json={**body, **claim})
         assert refused.status_code == 409 and "reword" in refused.json()["detail"]
-
-
-def test_market_finds_the_best_of_several_sellers_and_closes_one(client):
-    body = {**BUYER, "values": {**BUYER["values"], "handoff": {"collect": 0, "deliver": 1_000}}}
-    body["email"] = "sam@example.com"
-    market = client.post("/api/market", json=body).json()
-    offers = {s["id"]: s for s in market["sellers"]}
-    assert len(offers) == 3 and market["best"] in offers
-    assert all(s["simulated"] for s in offers.values())
-    assert "limit_minor" not in str(offers) and "mandate" not in str(offers)
-    best = offers[market["best"]]
-    assert best["terms"]["price_minor"] <= 23_000
-    path = f"/api/market/{market['id']}/take"
-    deal = client.post(path, json={"seller": market["best"]}).json()
-    view = client.get("/api/me", headers=auth(deal["token"])).json()
-    assert view["status"] == "PAID" and view["terms"] == best["terms"]
-    assert client.post(path, json={"seller": market["best"]}).status_code == 409
-    after = post(client, deal["token"], "problem", {"note": "It never came"}).json()
-    assert after["handoff"]["state"] == "REFUNDED", "a simulated seller refunds at once"
-
-
-def test_market_with_a_hopeless_limit_makes_no_deal(client):
-    market = client.post("/api/market", json={**BUYER, "limit_minor": 2_000}).json()
-    assert market["best"] is None
-    seller = market["sellers"][0]["id"]
-    path = f"/api/market/{market['id']}/take"
-    assert client.post(path, json={"seller": seller}).status_code == 409

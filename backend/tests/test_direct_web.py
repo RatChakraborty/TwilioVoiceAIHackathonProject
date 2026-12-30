@@ -122,7 +122,7 @@ async def test_a_direct_buyer_can_pay_after_the_deal(deals):
 
 
 def new_deal(deals):
-    from hagglebot.deals import Person
+    from hagglebot.people import Person
     from hagglebot.samples import couch
 
     return deals.create(couch()[0], {"buyer": Person(), "seller": Person()})

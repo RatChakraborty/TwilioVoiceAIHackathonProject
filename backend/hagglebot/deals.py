@@ -12,15 +12,16 @@ from typing import Literal
 
 from .advisor import Briefing
 from .config import Settings
-from .domain import Listing, Mandate, Role, dollars, speaks_for_self
+from .domain import Listing, Mandate, Role, dollars, other, speaks_for_self
 from .handoff import Handoff, HandoffError
 from .leg import Timing
 from .listen import Listener
 from .llm import Model
 from .local_model import LocalModel
-from .mailer import ADDRESS, Mailer, compose, compose_closing
-from .market import KEEP_SECONDS, Market
+from .mailer import ADDRESS, Mailer, compose, compose_closing, notice
+from .market import Marketplace
 from .payments import Hold, PaymentError, Payments, SimulatedPayments, StripePayments
+from .people import Person, new_code
 from .points import problem
 from .replay import turning_points
 from .room import Room
@@ -34,24 +35,6 @@ log = logging.getLogger(__name__)
 FINISHED = ("ACCEPTED", "PAID", "NO_DEAL", "CANCELLED")
 MAX_DEALS_PER_DAY = 500
 Payment = Literal["none", "test_card", "card"]
-
-
-@dataclass
-class Person:
-    name: str = ""
-    email: str = ""
-    phone: str = ""
-    # Opens this person's private page.
-    token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
-    # Keyed in on the phone. Short, so guesses are limited per call and codes die with the deal.
-    code: str = field(default_factory=lambda: f"{secrets.randbelow(900_000) + 100_000}")
-    simulated: bool = False
-    # Someone else made this link and still knows it, so the person swaps it for their own.
-    invited: bool = False
-    calls: int = 0
-    # The seller's payout account at the payment provider.
-    account_id: str = ""
-    account_ready: bool = False
 
 
 @dataclass
@@ -69,6 +52,9 @@ class Deal:
     room: Room | None = None
     briefings: dict[Role, Briefing] = field(default_factory=dict)
     lines: list[dict] = field(default_factory=list)
+    # The two marketplace profiles behind this deal, if it came from there.
+    customer_id: str = ""
+    provider_id: str = ""
     # One change at a time, so a double click cannot place two holds.
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -85,6 +71,8 @@ class Deal:
             "handoff": asdict(self.handoff) if self.handoff else None,
             "created_at": self.created_at,
             "lines": self.room.lines if self.room else self.lines,
+            "customer_id": self.customer_id,
+            "provider_id": self.provider_id,
         }
 
     @classmethod
@@ -127,7 +115,6 @@ class Deals:
         self.store = store or Store(settings.database_path)
         self.timing = timing or Timing()
         self.deals: dict[str, Deal] = {}
-        self.markets: dict[str, Market] = {}
         self.watchers: dict[str, set[Callable[[], None]]] = {}
         # Set by the phone layer. Called when a hands-off person should hear the result.
         self.call_with_result: Callable | None = None
@@ -136,9 +123,11 @@ class Deals:
         self.live: set[str] = set()
         self.queue: list[Deal] = []
         self._waits: dict[str, asyncio.Task] = {}
+        self.market = Marketplace(self)
 
     async def restore(self) -> None:
         """Reload deals after a restart. A haggle that was cut off is cancelled, not resumed."""
+        self.market.restore()
         for data in self.store.all():
             try:
                 deal = Deal.load(data)
@@ -166,11 +155,15 @@ class Deals:
         return deal
 
     def _new_code(self, person: Person, taken: set[str]) -> None:
-        used = taken | {
-            p.code for d in self.deals.values() for p in d.people.values() if p is not person
-        }
+        used = taken | self.codes(person)
         while person.code in used:
-            person.code = Person().code
+            person.code = new_code()
+
+    def codes(self, person: Person | None = None) -> set[str]:
+        """Every call code in use, apart from this person's own."""
+        people = [p for d in self.deals.values() for p in d.people.values()]
+        people += [p.person for p in self.market.profiles.values()]
+        return {p.code for p in people if p is not person}
 
     def claim(self, deal: Deal, role: Role) -> str:
         """Swap an invitation for a link and a call code that only this person knows."""
@@ -194,44 +187,14 @@ class Deals:
         self.save(deal)
         return deal
 
-    # Several sellers at once
-
-    def open_market(self, buyer: Mandate, name: str, email: str) -> Market:
-        recent = time.time() - KEEP_SECONDS
-        self.markets = {k: m for k, m in self.markets.items() if m.created_at > recent}
-        if len(self.markets) >= MAX_DEALS_PER_DAY:
-            raise TableError("too many haggles right now, please try again later")
-        market = Market(buyer, name, email).run()
-        self.markets[market.id] = market
-        return market
-
-    async def take_from_market(self, market_id: str, seller: str) -> Deal:
-        market = self.markets.get(market_id)
-        if market is None:
-            raise TableError("This haggle has expired. Please start again.")
-        table = market.take(seller)
-        people: dict[Role, Person] = {
-            "buyer": Person(name=market.name, email=market.email),
-            "seller": Person(name="Simulated seller", simulated=True),
-        }
-        deal = Deal(table.deal_id, table, people, practice=True)
-        try:
-            await self._cover(deal, market.buyer.limit_minor, "test_card", "")
-        except PaymentError:
-            market.taken = False
-            raise
-        self.deals[deal.id] = deal
-        market.finish(table)
-        table.approve("buyer", table.terms_digest, "web")
-        await self.settle(deal)
-        return deal
-
     def by_token(self, token: str) -> tuple[Deal, Role] | None:
         return self._find("token", token)
 
     def by_code(self, code: str) -> tuple[Deal, Role] | None:
+        """A deal that can still be haggled over, or an agreed order that isn't done yet."""
         found = self._find("code", code)
-        return None if found and found[0].table.status in FINISHED else found
+        over = found and found[0].table.status in FINISHED and not self._open(found[0])
+        return None if over else found
 
     def _find(self, attribute: str, value: str) -> tuple[Deal, Role] | None:
         for deal in self.deals.values():
@@ -253,9 +216,15 @@ class Deals:
     ) -> None:
         """Confirm one side's mandate. A buyer's hold is placed first, so a haggle that starts at
         once is already covered."""
+        await self.seat_only(deal, mandate, payment, return_url)
+        self.maybe_start(deal)
+
+    async def seat_only(
+        self, deal: Deal, mandate: Mandate, payment: Payment = "none", return_url: str = ""
+    ) -> None:
+        """The same, for a caller who should be on the line before the haggle starts."""
         async with deal.lock:
             await self._seat(deal, mandate, payment, return_url)
-        self.maybe_start(deal)
 
     async def _seat(self, deal: Deal, mandate: Mandate, payment: Payment, url: str) -> None:
         role = mandate.role
@@ -335,6 +304,8 @@ class Deals:
                 self.listener,
                 self.speaker,
                 simulated={r for r, p in deal.people.items() if p.simulated},
+                # After a marketplace haggle the call goes on, to the next provider or the order's code.
+                keep_on_line={"buyer"} if deal.customer_id else set(),
                 on_change=lambda event: self.changed(deal),
                 settle=lambda: self.settle(deal),
                 timing=self.timing,
@@ -381,6 +352,8 @@ class Deals:
         def finished(_: asyncio.Task) -> None:
             self.live.discard(deal.id)
             self._next()
+            if deal.customer_id:
+                self._keep(asyncio.create_task(self.market.finished(deal)))
 
         task.add_done_callback(finished)
 
@@ -441,7 +414,7 @@ class Deals:
         deal.settled = True
         table, note = deal.table, ""
         if table.status == "ACCEPTED":
-            deal.handoff = Handoff()
+            deal.handoff = Handoff(agreed_at=time.time())
             note = await self._charge(deal)
             await self._send_mail(deal)
             if "sent" in deal.mail.values():
@@ -463,7 +436,12 @@ class Deals:
             with contextlib.suppress(PaymentError):
                 deal.hold = await self.simulated.demo_hold(deal.id, price)
         if deal.hold is None:
-            return "Pay when you hand it over."
+            service = table.listing.kind == "service"
+            return (
+                "Pay on your page or when the job's done."
+                if service
+                else "Pay when you hand it over."
+            )
         try:
             deal.hold = await self.provider(deal).capture(
                 deal.hold, price, f"capture-{deal.hold.id}-{table.version}"
@@ -488,6 +466,7 @@ class Deals:
         table = deal.table
         approvals = {r: a.method for r, a in table.approvals.items()}
         names = {r: p.name for r, p in deal.people.items()}
+        service = table.listing.kind == "service"
         for role, person in deal.people.items():
             if not person.email:
                 continue
@@ -501,6 +480,9 @@ class Deals:
                 approvals,
                 deal.payment_problem,
                 deal.handoff.code if deal.handoff else "",
+                contact=deal.people[other(role)].contact if service else "",
+                order_code=person.code,
+                page=self.page_of(deal, role),
             )
             deal.mail[role] = await self.mailer.send(person.email, *message)
 
@@ -528,7 +510,7 @@ class Deals:
         self.changed(deal)
 
     async def _finish_late_payment(self, deal: Deal) -> None:
-        if deal.hold and deal.hold.status == "HELD":
+        if deal.hold and deal.hold.status == "HELD" and self._open(deal):
             await self._charge(deal)
             if deal.table.status == "PAID":
                 await self._send_mail(deal)
@@ -563,16 +545,78 @@ class Deals:
         self.changed(deal)
 
     async def refund(self, deal: Deal) -> None:
+        """The seller gives the money back, which also ends the deal."""
+        if deal.table.status != "PAID":
+            self._after_deal(deal)
+            raise HandoffError("Nothing was charged, so there is nothing to refund.")
+        await self.cancel_order(deal, "seller")
+
+    async def cancel_order(self, deal: Deal, role: Role, reason: str = "") -> str:
+        """Either side calls off an agreed deal. Returns "cancelled", or "asked" if the other side
+        has to agree first."""
         async with deal.lock:
             handoff = self._after_deal(deal)
             handoff.check_refund()
-            if deal.table.status != "PAID":
-                raise HandoffError("Nothing was charged, so there is nothing to refund.")
-            deal.hold = await self.provider(deal).refund(deal.hold, f"refund-{deal.id}")
-            handoff.state = "REFUNDED"
-            deal.table.audit.add("refunded", "seller", amount_minor=deal.hold.captured_minor)
-            await self._send_closing_mail(deal)
+            paid = deal.table.status == "PAID"
+            asks = not handoff.free_to_cancel(role, paid, deal.table.listing.cancel_hours)
+            if asks and not deal.people["seller"].simulated:
+                handoff.ask_to_cancel(reason)
+                deal.table.audit.add("cancel_asked", role)
+                await self._tell_seller_of_ask(deal, reason)
+            else:
+                await self._undo(deal, role, reason)
         self.changed(deal)
+        return handoff.outcome
+
+    async def answer_cancel(self, deal: Deal, agree: bool) -> None:
+        """The seller's answer to a buyer who asked to cancel after the free period."""
+        async with deal.lock:
+            handoff = self._after_deal(deal)
+            handoff.check_refund()
+            if not handoff.cancel_asked:
+                raise HandoffError("Nobody has asked to cancel this.")
+            if agree:
+                await self._undo(deal, "buyer", handoff.cancel_reason)
+            else:
+                handoff.cancel_asked, handoff.cancel_refused = False, True
+                deal.table.audit.add("cancel_refused", "seller")
+                buyer = deal.people["buyer"]
+                if buyer.email:
+                    title = deal.table.listing.title
+                    rows = [("Your page", self.page_of(deal, "buyer"))]
+                    words = notice(f"Not cancelled: {title}", "The order still stands.", rows)
+                    await self.mailer.send(buyer.email, *words)
+        self.changed(deal)
+
+    async def _undo(self, deal: Deal, role: Role, reason: str) -> None:
+        """Give back whatever was taken, once. If that fails nothing changes and it can be tried again."""
+        payments, hold = self.provider(deal), deal.hold
+        if hold and hold.status in ("HELD", "PENDING"):
+            # A charge that looked like it failed may have gone through, so ask first.
+            hold = await payments.refresh(hold)
+        if hold and hold.status in ("HELD", "PENDING"):
+            hold = await payments.release(hold)
+        refunded = bool(hold and hold.status == "CAPTURED")
+        if refunded:
+            hold = await payments.refund(hold, f"refund-{deal.id}")
+            deal.table.audit.add("refunded", role, amount_minor=hold.captured_minor)
+        deal.hold = hold
+        deal.handoff.cancel(role, reason, refunded)
+        deal.table.audit.add("order_cancelled", role)
+        await self._send_closing_mail(deal)
+
+    async def _tell_seller_of_ask(self, deal: Deal, reason: str) -> None:
+        seller = deal.people["seller"]
+        if seller.email:
+            rows = [("Reason", reason)] if reason else []
+            rows += [("Answer here", self.page_of(deal, "seller"))]
+            rows += [("Or call", f"Key in {seller.code}.")]
+            title = deal.table.listing.title
+            intro = "The customer asked to cancel. It's refunded only if you agree."
+            await self.mailer.send(seller.email, *notice(f"Cancel {title}?", intro, rows))
+
+    def page_of(self, deal: Deal, role: Role) -> str:
+        return f"{self.settings.public_url}/#/me/{deal.people[role].token}"
 
     async def payout_account(self, deal: Deal, return_url: str) -> str | None:
         """Set up or check the seller's payout account. Returns a page to visit, if needed."""
@@ -612,8 +656,7 @@ class Deals:
                     deal.table.listing,
                     deal.table.terms,
                     deal.hold,
-                    deal.handoff.payout_minor,
-                    deal.handoff.fee_minor,
+                    deal.handoff,
                 )
                 await self.mailer.send(person.email, *message)
 
@@ -665,9 +708,19 @@ class Deals:
             "handoff": deal.handoff.view(viewer) if deal.handoff else None,
             "replay": turning_points(table, viewer) if table.status in FINISHED else [],
             "reveal": self._reveal(deal) if viewer == "buyer" else None,
+            "market": bool(deal.customer_id),
         }
+        if viewer in deal.people and deal.handoff and table.listing.kind == "service":
+            view["contact"] = deal.people[other(viewer)].contact
         if viewer in deal.people:
             person = deal.people[viewer]
+            view["can_cancel"] = bool(self._open(deal)) and (
+                "now"
+                if deal.handoff.free_to_cancel(
+                    viewer, table.status == "PAID", table.listing.cancel_hours
+                )
+                else "ask"
+            )
             view["me"] = {
                 "name": person.name,
                 "email": person.email,

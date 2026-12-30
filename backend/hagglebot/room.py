@@ -49,6 +49,7 @@ class Room:
         speaker: Speaker,
         *,
         simulated: set[Role] | None = None,
+        keep_on_line: set[Role] | None = None,
         cap_minor: int | None = None,
         on_change: Callable[[dict], None] | None = None,
         settle: Callable[[], Awaitable[str]] | None = None,
@@ -60,6 +61,7 @@ class Room:
         self.speaker = speaker
         self.strategist = strategist or Strategist()
         self.simulated = simulated or set()
+        self.keep_on_line = keep_on_line or set()
         self.timing = timing or Timing()
         self.on_change = on_change or (lambda event: None)
         self.settle = settle
@@ -174,7 +176,8 @@ class Room:
             self.quality.log(self.table.deal_id, self.table.status)
             self.emit("finished", status=self.table.status)
             for leg in self.open_legs:
-                await leg.hang_up()
+                if leg.role not in self.keep_on_line:
+                    await leg.hang_up()
 
     async def _introduce(self) -> None:
         direct = self.table.direct
@@ -564,9 +567,11 @@ class Room:
         for role in self.simulated:
             if role in self.table.waiting_on():
                 self.table.approve(role, self.table.terms_digest, "simulated")
-        lead = (
-            "The agents got stuck, so here's a neutral suggestion. " if self.table.mediated else ""
-        )
+        lead = ""
+        if self.table.mediated:
+            lead = "The agents got stuck, so here's a neutral suggestion. "
+        elif self.table.evened:
+            lead = "I've nudged the price so it's fair to both of you. "
         question = f"{lead}The deal is {self._terms_text()}. Do you accept?"
         # A yes to an earlier line, from someone who is still catching up, must not count as approval.
         await self._caught_up()
@@ -654,7 +659,8 @@ class Room:
         elif self.table.status == "NO_DEAL":
             if self.settle:
                 await self.settle()
-            await self._everyone("No deal this time, and nobody was charged. Thanks for haggling.")
+            thanks = "" if self.keep_on_line else " Thanks for haggling."
+            await self._everyone(f"No deal this time, and nobody was charged.{thanks}")
         elif self.table.status == "CANCELLED":
             if self.settle:
                 await self.settle()

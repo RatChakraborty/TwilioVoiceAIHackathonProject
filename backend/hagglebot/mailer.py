@@ -11,6 +11,7 @@ import httpx
 
 from .config import Settings
 from .domain import Listing, Role, Terms, dollars
+from .handoff import Handoff
 from .payments import Hold
 
 log = logging.getLogger(__name__)
@@ -35,11 +36,17 @@ def compose(
     approvals: dict[Role, str],
     payment_problem: bool = False,
     handoff_code: str = "",
+    contact: str = "",
+    order_code: str = "",
+    page: str = "",
 ) -> tuple[str, str, str]:
     """Return subject, plain text and HTML for one side. Private limits are never passed in."""
     price = dollars(terms.price_minor)
     paid = bool(hold and hold.status == "CAPTURED")
-    rows = [("Item", listing.title), ("Agreed price", price)]
+    service = listing.kind == "service"
+    rows = [("Service" if service else "Item", listing.title), ("Agreed price", price)]
+    if service:
+        rows.insert(1, ("The job", ". ".join(listing.job)))
     rows += [
         (issue.label, issue.option(terms.options[issue.id]).phrase)
         for issue in listing.issues
@@ -55,11 +62,19 @@ def compose(
     elif payment_problem:
         rows.append(("Payment", "The charge did not go through. Please arrange payment directly."))
     else:
-        rows.append(("Payment", "Not collected. Pay when you hand over the item."))
-    if paid and role == "buyer" and handoff_code:
-        rows.append(
-            ("Handoff code", f"{handoff_code}. Give it to the seller once you have the item.")
+        when = (
+            "Pay on your page or when the job's done."
+            if service
+            else "Pay when you hand over the item."
         )
+        rows.append(("Payment", f"Not collected. {when}"))
+    if paid and role == "buyer" and handoff_code:
+        give = (
+            "Give it to the provider once the job is done."
+            if service
+            else "Give it to the seller once you have the item."
+        )
+        rows.append(("Handoff code", f"{handoff_code}. {give}"))
     elif paid:
         rows.append(("Your payout", "Sent after the buyer gives you their handoff code."))
     how = {
@@ -71,10 +86,23 @@ def compose(
     for side in ("buyer", "seller"):
         who = names.get(side) or side.title()
         rows.append((f"{side.title()} approval", f"{who}, {how[approvals[side]]}"))
+    if service:
+        them = "Provider" if role == "buyer" else "Customer"
+        rows.append((f"{them}'s contact", contact or "They'll see yours and get in touch."))
+        hours = listing.cancel_hours
+        free = f"The customer can cancel for free for {hours} hours. After that the provider has to agree."
+        rows.append(("Cancelling", free if hours else "The provider has to agree once it's paid."))
+    if page:
+        rows.append(("Your page", page))
+        rows.append(("Manage it by phone", f"Call and key in {order_code}."))
     rows.append(("Deal fingerprint", digest[:16]))
 
     verb = "bought" if role == "buyer" else "sold"
+    if service:
+        verb = "booked" if role == "buyer" else "got the job for"
     subject = " ".join(f"You {verb} it: {listing.title} for {price}".split())
+    if service:
+        subject = f"Order confirmed: {listing.title} for {price}"
     intro = (
         f"Your agent closed the deal. You {verb} the {listing.title} for {price}."
         if approvals[role] == "standing"
@@ -84,28 +112,51 @@ def compose(
 
 
 def compose_closing(
-    role: Role, listing: Listing, terms: Terms, hold: Hold | None, payout_minor: int, fee_minor: int
+    role: Role, listing: Listing, terms: Terms, hold: Hold | None, handoff: Handoff
 ) -> tuple[str, str, str]:
-    """The last word on a deal: handed over and paid out, or refunded."""
+    """The last word on a deal: handed over and paid out, refunded or cancelled."""
+    payout_minor, fee_minor = handoff.payout_minor, handoff.fee_minor
     price = dollars(terms.price_minor)
     refunded = bool(hold and hold.status == "REFUNDED")
-    rows = [("Item", listing.title), ("Agreed price", price)]
-    if refunded:
+    service = listing.kind == "service"
+    rows = [("Service" if service else "Item", listing.title), ("Agreed price", price)]
+    if handoff.cancelled_by:
+        side = {
+            "buyer": "customer" if service else "buyer",
+            "seller": "provider" if service else "seller",
+        }
+        by = "you" if handoff.cancelled_by == role else f"the {side[handoff.cancelled_by]}"
+        rows.append(("Cancelled by", by))
+        if handoff.cancel_reason:
+            rows.append(("Reason", handoff.cancel_reason))
+    if handoff.state == "CANCELLED":
+        intro = f"The deal for the {listing.title} was called off. Nobody was charged."
+    elif refunded:
         intro = f"The deal for the {listing.title} was called off and refunded."
         rows.append(("Refund", f"{price} back to the buyer's card{MODES[hold.provider]}"))
     else:
         intro = f"All done. The {listing.title} was handed over."
+        if service:
+            intro = f"All done. The customer confirmed the {listing.title}."
         if role == "seller" and payout_minor:
             if fee_minor:
                 rows.append(("Card processing fee", dollars(fee_minor)))
             rows.append(("Paid out to you", f"{dollars(payout_minor)}{MODES[hold.provider]}"))
     if hold:
         rows.append(("Receipt", hold.id))
-    word = "Refunded" if refunded else "Complete"
+    word = {"REFUNDED": "Refunded", "CANCELLED": "Cancelled"}.get(handoff.state, "Complete")
     return " ".join(f"{word}: {listing.title} for {price}".split()), *_layout(intro, rows)
 
 
-def _layout(intro: str, rows: list[tuple[str, str]]) -> tuple[str, str]:
+def notice(subject: str, intro: str, rows: list[tuple[str, str]]) -> tuple[str, str, str]:
+    """A short message about something that needs a person, such as an invitation or a request to cancel."""
+    return " ".join(subject.split()), *_layout(intro, rows, note="")
+
+
+FAIR = "Two AI agents haggled this deal inside limits that each person set. Neither side can see the other's limit."
+
+
+def _layout(intro: str, rows: list[tuple[str, str]], note: str = FAIR) -> tuple[str, str]:
     text = "\n".join([intro, "", *(f"{k}: {v}" for k, v in rows), "", "Hagglebot"])
     cells = "".join(
         "<tr>"
@@ -118,8 +169,7 @@ def _layout(intro: str, rows: list[tuple[str, str]]) -> tuple[str, str]:
         'margin:0 auto;padding:24px">'
         f'<h1 style="font-size:22px;color:#191919;margin:0 0 16px">{escape(intro)}</h1>'
         f'<table style="border-collapse:collapse;font-size:15px;width:100%">{cells}</table>'
-        '<p style="color:#666;font-size:13px;margin-top:24px">Two AI agents haggled this deal '
-        "inside limits that each person set. Neither side can see the other's limit.</p></div>"
+        f'<p style="color:#666;font-size:13px;margin-top:24px">{note}</p></div>'
     )
     return text, html
 

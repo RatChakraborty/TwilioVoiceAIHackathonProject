@@ -6,11 +6,12 @@ from test_app import BUYER, QUICK, SELLER, auth, client, new_pair, paid_pair, po
 from test_money_moves import FakeStripe, stripe
 
 from hagglebot.config import Settings
-from hagglebot.deals import MAX_DEALS_PER_DAY, Deals, Person
+from hagglebot.deals import MAX_DEALS_PER_DAY, Deals
 from hagglebot.domain import Mandate, Terms
 from hagglebot.handoff import MAX_CODE_TRIES, Handoff, HandoffError
 from hagglebot.mailer import PER_ADDRESS_PER_DAY, Mailer
 from hagglebot.payments import Hold, PaymentError, SimulatedPayments, webhook_is_genuine
+from hagglebot.people import Person
 from hagglebot.samples import couch
 from hagglebot.store import Store
 from hagglebot.table import TableError
@@ -228,22 +229,6 @@ async def test_the_daily_limit_on_new_deals_holds(tmp_path):
     deals.deals |= {str(n): first for n in range(MAX_DEALS_PER_DAY)}
     with pytest.raises(TableError, match="too many"):
         deals.create_practice()
-
-
-async def test_one_market_deal_can_be_taken_once(tmp_path):
-    deals = make(tmp_path)
-    with pytest.raises(TableError, match="expired"):
-        await deals.take_from_market("gone", "x")
-    values = {"pickup": {"saturday": 0, "tonight": 0}, "handoff": {"collect": 0, "deliver": 0}}
-    market = deals.open_market(Mandate(role="buyer", limit_minor=24_000, values=values), "", "")
-    with pytest.raises(TableError, match="isn't available"):
-        await deals.take_from_market(market.id, "nobody")
-    deal = await deals.take_from_market(market.id, market.view()["best"])
-    assert deal.table.status == "PAID" and deal.practice, "simulated sellers are practice"
-    with pytest.raises(TableError, match="isn't available"):
-        await deals.take_from_market(market.id, market.view()["best"])
-    assert [t.status for t in market.tables].count("PAID") == 1
-    assert not [t for t in market.tables if t.status in ("PROPOSED", "NEGOTIATING")]
 
 
 # The handoff
