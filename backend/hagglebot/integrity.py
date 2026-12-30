@@ -26,6 +26,9 @@ def digest(deal_id: str, version: int, listing: Listing, terms: Terms) -> str:
         "currency": listing.currency,
         "options": terms.options,
     }
+    if listing.kind == "service":
+        # Both sides approve the order and the cancellation rule along with the price.
+        material |= {"job": listing.job, "cancel_hours": listing.cancel_hours}
     return hashlib.sha256(canonical(material).encode()).hexdigest()
 
 

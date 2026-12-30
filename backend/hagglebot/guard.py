@@ -48,8 +48,8 @@ def check_move(
 # Claims an agent has no evidence for. Bluffing about facts is not haggling.
 INVENTED = re.compile(
     r"\b(?:(?:an?)?other|different|second|several|multiple|lots of|plenty of|more)\s+"
-    r"(?:\w+\s+)?(?:buyers?|sellers?|offers?|people|bids?|bidders?|inquiries)\b"
-    r"|\b(?:someone|somebody|anyone|people) else\b|\bcompeting\b|\bhigher offer\b|\blower offer\b"
+    r"(?:\w+\s+)?(?:buyers?|sellers?|offers?|people|bids?|bidders?|inquiries|customers?|clients?|providers?|quotes?)\b"
+    r"|\b(?:someone|somebody|anyone|people) else\b|\bcompeting\b|\b(?:higher|lower|cheaper) (?:offer|quote)\b"
     r"|\bgoing fast\b|\bmarket (?:value|price|rate)\b|\bworth (?:at least|over|more)\b",
     re.IGNORECASE,
 )

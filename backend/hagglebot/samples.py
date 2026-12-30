@@ -1,55 +1,8 @@
 """Ready-made listings for the solo demo, with a simulated seller for each."""
 
 from .domain import Issue, Listing, Mandate, Option
-
-PICKUP = Issue(
-    id="pickup",
-    label="Pickup",
-    ask={
-        "buyer": "Could you get it tonight, or is Saturday better for you?",
-        "seller": "Can they come tonight, or is Saturday better for you?",
-    },
-    options=[
-        Option(id="saturday", label="Saturday", phrase="pickup on Saturday", keywords=["weekend"]),
-        Option(
-            id="tonight",
-            label="tonight",
-            phrase="pickup tonight",
-            keywords=["today", "this evening", "right away", "right now"],
-        ),
-    ],
-)
-HANDOFF = Issue(
-    id="handoff",
-    label="Delivery",
-    ask={
-        "buyer": "Can you haul it yourself, or would you want it delivered?",
-        "seller": "Could you deliver it, or do they need to haul it themselves?",
-    },
-    options=[
-        Option(
-            id="collect",
-            label="buyer hauls it",
-            phrase="no delivery",
-            keywords=[
-                "pick it up",
-                "pick up",
-                "come get",
-                "collect",
-                "haul",
-                "myself",
-                "my truck",
-                "my van",
-            ],
-        ),
-        Option(
-            id="deliver",
-            label="delivery",
-            phrase="delivery included",
-            keywords=["deliver", "delivery", "drop it off", "bring it"],
-        ),
-    ],
-)
+from .services import Request, Service
+from .terms import HANDOFF, PICKUP
 
 
 def couch() -> tuple[Listing, Mandate]:
@@ -125,3 +78,166 @@ def bike() -> tuple[Listing, Mandate]:
 
 
 SAMPLES = {"couch": couch, "bike": bike}
+
+
+def _provider(name: str, title: str, about: str, price: int, floor: int, **more) -> tuple:
+    more = {"when": {"weekday": 0, "weekend": 0}, "where": {"visit": 0}, **more}
+    service = Service(title=title, about=about, price_minor=price, floor_minor=floor, **more)
+    return name, service
+
+
+# Simulated, and labelled as such everywhere they show up.
+PROVIDERS = [
+    _provider(
+        "Brightside Cleaning",
+        "Deep home cleaning",
+        "Kitchen, bathrooms, floors and inside the oven. Supplies included.",
+        16_000,
+        14_800,
+        when={"weekday": 0, "weekend": 1_500},
+        style="tough",
+        say=["Every clean comes with supplies included"],
+    ),
+    _provider(
+        "Fresh Start Cleaners",
+        "Apartment cleaning",
+        "Regular and deep cleans. Supplies included. Two people, so it goes quickly.",
+        14_000,
+        10_500,
+        when={"weekday": 0, "evening": 500, "weekend": 1_000},
+        style="charming",
+        say=["Two people come, so it's done quickly"],
+    ),
+    _provider(
+        "Tidy Corner",
+        "House cleaning by the hour",
+        "Dusting, floors, kitchen and bathrooms. You choose the order.",
+        3_800,
+        3_000,
+        unit="hour",
+    ),
+    _provider(
+        "Riverside Plumbing",
+        "Plumbing repairs",
+        "Leaks, drains, toilets and faucets. Parts are extra.",
+        18_000,
+        13_500,
+        when={"weekday": 0, "evening": 2_500, "weekend": 3_000},
+        say=["Most repairs are done in one visit"],
+    ),
+    _provider(
+        "Quick Drain",
+        "Drain and sink plumber",
+        "Clogged and leaking sinks, same week.",
+        13_000,
+        11_000,
+        when={"weekday": 0, "evening": 1_000},
+        style="tough",
+    ),
+    _provider(
+        "Handy Hands",
+        "Handyman for small jobs",
+        "Furniture assembly, shelves, mounting a TV and door repairs.",
+        5_500,
+        4_200,
+        unit="hour",
+        when={"weekday": 0, "evening": 300, "weekend": 500},
+    ),
+    _provider(
+        "Two Trucks Moving",
+        "Local moving with a truck",
+        "Two movers and a truck, boxes and blankets included.",
+        32_000,
+        25_000,
+        when={"weekday": 0, "weekend": 4_000},
+        style="charming",
+        say=["The truck and blankets are included"],
+    ),
+    _provider(
+        "Green Thumb Yard Care",
+        "Lawn mowing and yard work",
+        "Mowing, hedges, leaves and weeds. Own tools.",
+        7_000,
+        5_000,
+        when={"weekday": 0, "weekend": 500},
+    ),
+    _provider(
+        "Number Sense",
+        "Math tutoring",
+        "Algebra to calculus, for school and college. Homework and exam prep.",
+        4_500,
+        3_400,
+        unit="hour",
+        when={"weekday": 0, "evening": 200, "weekend": 0},
+        where={"remote": 0, "visit": 800},
+        style="friendly",
+        say=["Every session comes with practice problems"],
+    ),
+    _provider(
+        "Clear Frame Photo",
+        "Event and portrait photography",
+        "Edited photos within a week. Portraits, parties and small weddings.",
+        35_000,
+        27_000,
+        when={"evening": 0, "weekend": 0, "weekday": 0},
+        where={"visit": 2_000, "shop": 0},
+    ),
+    _provider(
+        "Happy Tails",
+        "Dog walking and pet sitting",
+        "Thirty-minute walks, with a photo after each one.",
+        2_500,
+        1_900,
+        when={"weekday": 0, "evening": 200, "weekend": 400},
+    ),
+    _provider(
+        "Screen Fixers",
+        "Phone and laptop repair",
+        "Screens, batteries and slow computers. 90-day guarantee.",
+        12_000,
+        9_000,
+        where={"shop": 0, "visit": 1_500},
+        say=["Every repair comes with a guarantee"],
+    ),
+]
+
+CUSTOMERS = [
+    (
+        "Simulated customer",
+        Request(
+            need="Deep clean of a one bedroom apartment",
+            budget_minor=15_000,
+            when=["weekday", "weekend"],
+            open=True,
+            hands_off=True,
+            must=["Supplies included"],
+        ),
+    ),
+    (
+        "Simulated customer",
+        Request(
+            need="Algebra tutor for a high school student",
+            budget_minor=9_000,
+            hours=2,
+            when=["evening"],
+            open=True,
+            hands_off=True,
+        ),
+    ),
+    (
+        "Simulated customer",
+        Request(need="Fix a leaking kitchen sink", budget_minor=17_000, open=True, hands_off=True),
+    ),
+    (
+        "Simulated customer",
+        Request(
+            need="Put together a bed and two shelves",
+            trade="handyman",
+            budget_minor=16_000,
+            hours=3,
+            when=["weekend", "evening"],
+            open=True,
+            hands_off=True,
+        ),
+    ),
+]

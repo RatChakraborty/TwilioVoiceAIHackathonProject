@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .domain import Issue, Option
 from .guard import INVENTED, PRIVATE
-from .samples import HANDOFF, PICKUP
+from .terms import HANDOFF, PICKUP
 
 STANDARD = {"pickup": PICKUP, "handoff": HANDOFF}
 NEGATIVE = re.compile(r"\b(?:no|not|without|just|only)\b", re.IGNORECASE)

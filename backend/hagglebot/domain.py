@@ -69,6 +69,10 @@ class Listing(Strict):
     currency: Literal["USD"] = "USD"
     issues: list[Issue] = Field(default_factory=list, max_length=4)
     facts: list[str] = Field(default_factory=list, max_length=8)
+    kind: Literal["item", "service"] = "item"
+    # For a service: what the customer ordered, and how long they may cancel for free.
+    job: list[str] = Field(default_factory=list, max_length=12)
+    cancel_hours: int = 0
 
     @model_validator(mode="after")
     def unique_issues(self):
