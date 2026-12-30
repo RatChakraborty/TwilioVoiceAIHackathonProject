@@ -10,7 +10,7 @@ from test_app import QUICK, auth, client, post, settings  # noqa: F401
 from hagglebot.custom import TermError
 from hagglebot.deals import Deals
 from hagglebot.domain import Move, Terms, shared_options
-from hagglebot.engine import packages
+from hagglebot.engine import mediate, packages
 from hagglebot.handoff import HandoffError
 from hagglebot.payments import PaymentError
 from hagglebot.people import Person
@@ -24,7 +24,7 @@ from hagglebot.services import (
     trade_of,
     understand,
 )
-from hagglebot.speech import borrows
+from hagglebot.speech import borrows, check_line
 from hagglebot.store import Store
 from hagglebot.table import Table, TableError
 
@@ -265,7 +265,7 @@ def test_the_final_price_leaves_both_sides_something():
     for seed in range(300):
         price = rng.randrange(60, 400) * 100
         offer = service(price_minor=price, floor_minor=int(price * rng.uniform(0.6, 0.9)))
-        wish = request(budget_minor=int(price * rng.uniform(0.8, 1.2)))
+        wish = request(budget_minor=int(price * rng.uniform(0.8, 2)))
         listing = listing_for(offer, wish)
         table = Table(f"t{seed}", listing, seed=seed)
         table.seat(customer_mandate(wish, listing))
@@ -276,7 +276,10 @@ def test_the_final_price_leaves_both_sides_something():
         if table.terms is None:
             continue
         buyer, seller = table.mandates["buyer"], table.mandates["seller"]
-        gains = buyer.surplus(table.terms), seller.surplus(table.terms)
+        assert table.terms.price_minor <= max(price, seller.reservation(table.terms.options))
+        # A big budget is no reason to pay more than the usual price, so it isn't counted as a gain.
+        spare = max(0, buyer.reservation(table.terms.options) - price)
+        gains = buyer.surplus(table.terms) - spare, seller.surplus(table.terms)
         assert min(gains) >= 0
         if sum(gains) > 2_000:
             shares.append(min(gains) / sum(gains))
@@ -394,6 +397,27 @@ async def test_profiles_and_orders_survive_a_restart(tmp_path):
     assert again.market.by_token(gone.person.token) is None
     assert await again.cancel_order(again.deals[deal.id], "seller") == "cancelled"
     await again.close()
+
+
+def test_the_host_never_goes_over_the_asking_price():
+    offer, wish = service(price_minor=7_600, floor_minor=6_500), request(budget_minor=30_000)
+    listing = listing_for(offer, wish)
+    mandates = customer_mandate(wish, listing), provider_mandate(offer, wish, listing)
+    shared = shared_options(listing, *mandates)
+    for seed in range(40):
+        assert mediate(listing, *mandates, shared, seed).price_minor <= 7_600
+
+
+def test_a_service_is_not_talked_about_as_a_thing():
+    listing = listing_for(service(), request())
+    done = {"when": "weekday", "where": "visit"}
+    move = Move(role="seller", action="offer", terms=Terms(price_minor=15_000, options=done))
+    assert check_line(
+        "It can be yours for $150 with weekday service and a home visit.", listing, move, []
+    )
+    assert not check_line(
+        "We'd do it for $150 with weekday service and a home visit.", listing, move, []
+    )
 
 
 def test_agreed_terms_in_the_middle_are_left_alone():

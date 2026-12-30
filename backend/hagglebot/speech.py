@@ -133,6 +133,7 @@ HARMLESS = re.compile(r"\b(?:no|not|never|without|barely|hardly)\b", re.IGNORECA
 BARELY, CLEARLY = 0.25, 0.6
 
 
+GOODS = re.compile(r"\b(the item|be yours|pick(ing)? (it|this|that) up)\b", re.IGNORECASE)
 CONCEDES = re.compile(r"\b(but|though|still|even|nice|sure|yet|however|fair)\b|\?", re.IGNORECASE)
 
 
@@ -208,6 +209,8 @@ def check_line(line: str, listing: Listing, move: Move, history: list[Move]) -> 
     before = history[-1].terms if spoke else None
     if any(mark in line for mark in MARKS):
         return "unfilled amount"
+    if listing.kind == "service" and GOODS.search(line):
+        return "talks about a thing for sale"
     return check_speech(line, move, public_text(listing, move)) or check_options(
         line, move, listing, before
     )

@@ -301,7 +301,13 @@ def mediate(
     low, high = seller.reservation(best), buyer.reservation(best)
     if low > high:
         return None
+    high = ceiling(low, high, listing.asking_minor)
     return Terms(price_minor=fair_price(low, high, listing.asking_minor, seed), options=best)
+
+
+def ceiling(low: int, high: int, asking_minor: int) -> int:
+    """The top of a fair range. Being able to pay more than the asking price is no reason to."""
+    return max(low, min(high, asking_minor))
 
 
 def fair_price(low: int, high: int, asking_minor: int, seed: int) -> int:

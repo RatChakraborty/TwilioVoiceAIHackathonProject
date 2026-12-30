@@ -54,7 +54,8 @@ inside the budget come first, and real providers come before samples. A provider
 order, and a provider never sees a customer's budget.
 
 **How the price stays fair.** If the agents agree on a price that leaves one side less than a quarter of the
-room between the two limits, the host moves it into the middle half of that room and says so. Both people still have to say yes.
+room between the two limits, the host moves it into the middle half of that room and says so. It never goes over
+the usual price, however large the budget is. Both people still have to say yes.
 
 **Who can cancel.** The provider can always cancel. The customer can cancel an unpaid order at any time, and a paid
 one for free within the time the provider set (24 hours, 3 days or none). After that the provider has to agree.

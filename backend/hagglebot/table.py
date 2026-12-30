@@ -11,7 +11,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 from .domain import Listing, Mandate, Move, Role, Terms, other, shared_options
-from .engine import MAX_TURNS, Agent, Directive, fair_price, mediate
+from .engine import MAX_TURNS, Agent, Directive, ceiling, fair_price, mediate
 from .guard import Blocked, check_move, check_terms, contradicts
 from .integrity import AuditLog, digest
 from .points import next_point
@@ -177,6 +177,7 @@ class Table:
             return terms
         low = self.mandates["seller"].reservation(terms.options)
         high = self.mandates["buyer"].reservation(terms.options)
+        high = ceiling(low, high, self.listing.asking_minor)
         if low + (high - low) / 4 <= terms.price_minor <= high - (high - low) / 4:
             return terms
         price = fair_price(low, high, self.listing.asking_minor, self.seed)
