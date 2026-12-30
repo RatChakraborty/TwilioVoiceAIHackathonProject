@@ -74,9 +74,10 @@ def compose(
             if service
             else "Give it to the seller once you have the item."
         )
-        rows.append(("Handoff code", f"{handoff_code}. {give}"))
+        rows.append(("Job code" if service else "Handoff code", f"{handoff_code}. {give}"))
     elif paid:
-        rows.append(("Your payout", "Sent after the buyer gives you their handoff code."))
+        who, code = ("customer", "job") if service else ("buyer", "handoff")
+        rows.append(("Your payout", f"Sent after the {who} gives you their {code} code."))
     how = {
         "voice": "spoken yes on the call",
         "web": "confirmed on the website",
@@ -85,7 +86,8 @@ def compose(
     }
     for side in ("buyer", "seller"):
         who = names.get(side) or side.title()
-        rows.append((f"{side.title()} approval", f"{who}, {how[approvals[side]]}"))
+        title = {"buyer": "Customer", "seller": "Provider"}[side] if service else side.title()
+        rows.append((f"{title} approval", f"{who}, {how[approvals[side]]}"))
     if service:
         them = "Provider" if role == "buyer" else "Customer"
         rows.append((f"{them}'s contact", contact or "They'll see yours and get in touch."))

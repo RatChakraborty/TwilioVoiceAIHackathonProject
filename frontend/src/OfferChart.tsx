@@ -110,7 +110,7 @@ export function OfferChart({ view }: { view: View }) {
           ))}
           <line className="ref" x1={PAD.left} x2={width - PAD.right} y1={askY} y2={askY} />
           <text className="ref-label" x={width - PAD.right + 8} y={askY + 4}>
-            Asking
+            {view.listing.kind === "service" ? "Usual" : "Asking"}
           </text>
           {limit !== undefined && (
             <>

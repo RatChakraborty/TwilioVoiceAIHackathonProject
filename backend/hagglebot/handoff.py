@@ -52,12 +52,12 @@ class Handoff:
             raise HandoffError("This deal is already closed.")
         if role == "seller":
             if self.state == "PROBLEM":
-                raise HandoffError("The buyer reported a problem, so only they can confirm this.")
+                raise HandoffError("They reported a problem, so only they can confirm this.")
             if self.tries >= MAX_CODE_TRIES:
-                raise HandoffError("Too many wrong codes. Ask the buyer to confirm on their page.")
+                raise HandoffError("Too many wrong codes. Ask them to confirm on their page.")
             if not hmac.compare_digest(code.strip().encode(), self.code.encode()):
                 self.tries += 1
-                raise HandoffError("That code doesn't match. Ask the buyer to read it again.")
+                raise HandoffError("That code doesn't match. Ask them to read it again.")
         self.state, self.confirmed_by = "COMPLETE", role
         self.cancel_asked = False
 

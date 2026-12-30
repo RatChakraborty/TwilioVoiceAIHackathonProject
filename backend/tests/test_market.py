@@ -9,7 +9,7 @@ from test_app import QUICK, auth, client, post, settings  # noqa: F401
 
 from hagglebot.custom import TermError
 from hagglebot.deals import Deals
-from hagglebot.domain import Terms, shared_options
+from hagglebot.domain import Move, Terms, shared_options
 from hagglebot.engine import packages
 from hagglebot.handoff import HandoffError
 from hagglebot.payments import PaymentError
@@ -24,6 +24,7 @@ from hagglebot.services import (
     trade_of,
     understand,
 )
+from hagglebot.speech import borrows
 from hagglebot.store import Store
 from hagglebot.table import Table, TableError
 
@@ -460,3 +461,27 @@ async def test_someone_who_wants_a_say_is_called_on_the_number_they_called_from(
     await deals.market.connect(add(deals, request()), typed.id)
     await asyncio.sleep(0.01)
     assert rung == [(first.id, "seller")]
+
+
+async def test_a_provider_can_finish_a_job_for_a_simulated_customer(deals):
+    """Nobody is there to read out the code, and with a real customer it is still needed."""
+    deal = await booked(deals, pay=True)
+    assert not deals.view(deal, "seller")["with_sample"]
+    with pytest.raises(HandoffError):
+        await deals.confirm_handoff(deal, "seller")
+    deal.people["buyer"].simulated = True
+    assert deals.view(deal, "seller")["with_sample"]
+    await deals.confirm_handoff(deal, "seller")
+    assert deal.handoff.state == "COMPLETE"
+
+
+def test_a_customers_agent_does_not_argue_the_providers_case():
+    listing = listing_for(service(about="Two people come, so it goes quickly."), request())
+    move = Move(role="buyer", action="offer", terms=Terms(price_minor=9_000, options={}))
+    heard = "Two people come, so it's done quickly. We're asking $140."
+    assert borrows("And two people come, so it's $90.", move, listing, "")
+    assert borrows("Two people come and it goes quickly. We'd pay $90.", move, listing, heard)
+    assert not borrows(
+        "It goes quickly with two people, but $90 is our price.", move, listing, heard
+    )
+    assert not borrows("We'd pay $90.", move, listing, heard)

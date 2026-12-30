@@ -2,8 +2,11 @@
 
 Your agent haggles. You listen in.
 
-You brief an AI agent by phone, and it bargains for you out loud on a live call while you listen. It can
-face the other person's agent, or the other person directly if they have none. Speak up at any time and only your own
+Tell an AI agent what you need by phone or on the web. It searches a marketplace of services, bargains for you
+out loud on a live call while you listen, and moves on to the next provider until a price works for both sides.
+Providers get the same: they set their range once and their agent haggles with every customer who fits.
+
+You can also send it after a single item that someone is selling. It can face the other person's agent, or the other person directly if they have none. Speak up at any time and only your own
 agent hears you. When a price is settled, each person says yes to the same terms, the buyer's card is
 charged, and one email arrives with the deal and the receipt. The seller is paid when the buyer has the
 item.
@@ -23,13 +26,39 @@ cd frontend && npm ci && npm run build
 cd backend && uv sync && uv run uvicorn hagglebot.main:app --port 8000
 ```
 
-Open http://localhost:8000, pick the couch, brief your agent and press **Pick up here**. The browser
+Open http://localhost:8000, press **Find a service** and search for "deep clean on Saturday for under 150". The
+providers you see are samples until real ones join, and each one says so. To haggle for one item instead, pick
+the couch, brief your agent and press **Pick up here**. The browser
 phone sends the server the same messages as a real Twilio call. Chrome has the best speech support,
 and you can always type instead.
 
 To use real calls, our trained model, Stripe or email, copy `.env.example` to `.env`, fill in what you
 have, and add `--env-file ../.env` to the second command. [docs/setup.md](docs/setup.md) covers each
 account, and [docs/testing.md](docs/testing.md) is the step-by-step live test plan.
+
+## From a search to a finished order
+
+| Step | What happens |
+| --- | --- |
+| 1. Profile | A customer gives the job, budget, days, place and must-haves. A provider gives the service, usual price, lowest price, times, area, delivery and cancellation rule. Both can do it in one phone call or on the web |
+| 2. Search | Customers find services, and providers find open requests. Results come in two groups, inside the budget and up to 30% over it |
+| 3. Connect | Pick one, or let your agent start with the best match. A provider can ask to join in person |
+| 4. Haggle | The agents haggle aloud. If they can't agree, your agent moves to the next provider on the list |
+| 5. Order | Both sides see and are emailed the same price, job details, terms, contact and cancellation rule |
+| 6. Cancel | Either side cancels on their page, or by calling and keying in their code. A paid order is refunded in full |
+
+**How results are ordered.** A provider is left out if something that can't be haggled doesn't fit, such as the
+trade, the area or the days. The rest get a score out of 100. How well the job matches counts for 35, the price
+for 35, the days and places for 15, and the provider's record of finished and cancelled orders for 15. Services
+inside the budget come first, and real providers come before samples. A provider's lowest price never affects the
+order, and a provider never sees a customer's budget.
+
+**How the price stays fair.** If the agents agree on a price that leaves one side less than a quarter of the
+room between the two limits, the host moves it into the middle half of that room and says so. Both people still have to say yes.
+
+**Who can cancel.** The provider can always cancel. The customer can cancel an unpaid order at any time, and a paid
+one for free within the time the provider set (24 hours, 3 days or none). After that the provider has to agree.
+A provider who cancels drops in the results.
 
 ## How your agent knows what to argue
 
@@ -82,6 +111,8 @@ Whisper "ask them if they have a van" and it asks. Both of you still say yes to 
 We trained a small open model, Qwen3-0.6B, to do the language work of a call. It runs inside the
 server on an ordinary processor. It understands your brief, your whispers and the other person, finds the fact that
 answers a question, picks each tactic and words each line. Our written rules and lines take over if it fails.
+
+The marketplace's sign-up and search questions are the exception. Written rules handle those on our server.
 
 **It keeps what you tell your agent private.** Your limit and your whispers are read by a model in our
 own server and never go to an outside AI company. On a phone call, Twilio and its speech recognition
@@ -153,8 +184,9 @@ no agent and says unhelpful things to the other side's agent. The test suite run
 - If a buyer reports a problem, the two people settle it themselves. Nobody reviews disputes.
 - The trained model answers one call at a time. A server with four cores holds about three haggles at once,
   and the rest wait in a queue. [docs/setup.md](docs/setup.md) has the sizes.
-- The page at `#/market`, where one agent haggles with three sellers, is an experiment with simulated
-  sellers only and isn't linked from the site.
+- The marketplace starts with 12 sample providers and 4 sample customers, all labelled as simulated.
+- There is no calendar. An order says "weekend", and the two people arrange the exact time.
+- When the host evens out a price, someone who knows the rule can guess roughly where the other side's limit is.
 - Live calls are held in one process, so run a single worker. A restart cancels haggles in progress
   and releases their holds.
 - Outbound calls reach US and Canadian numbers only.

@@ -370,6 +370,22 @@ phone and whisper "I'd like the chair".
 
 **Pass:** the agents say the term clearly and trade it against the price.
 
+### The marketplace
+
+1. Call from the first phone and say "I offer deep cleaning in Pittsburgh, usually 150, I'd go down to 110." Answer
+   the rest and ask to join each haggle. Note the six-digit code.
+2. Call from the second phone and say "I need a deep clean on a weekday in Pittsburgh for under 140." Ask for the
+   provider from step 1.
+3. Pick up on the first phone when it rings. This needs `ENABLE_OUTBOUND_CALLS=true`. Otherwise call and key in the code.
+4. Say no at the end, and check that the customer is offered the next provider.
+5. Repeat and say yes. Then call back from either phone, key in the code and say "cancel".
+
+**Pass:** the search reads out the first provider and labels every sample. Both people get the same price, job and
+terms by email, then a cancellation email. Neither page or call reveals the other side's limit.
+
+**If it mishears a price, day or place:** write down what you said and what it read back. These answers are read by
+written rules, so each one is a small fix.
+
 ### SendGrid
 
 Create an account at https://sendgrid.com, verify a single sender address, and make an API key that can
@@ -432,6 +448,7 @@ Copy this table into a new file, `docs/test-results.md`, and fill it in.
 | Stripe hold, charge and release | | |
 | Handoff, payout and refund | | |
 | A seller's own term | | |
+| The marketplace | | |
 | Emails | | |
 | Hands-off and Call me | | |
 | Hosted version | | |
@@ -506,7 +523,7 @@ When a test fails:
 3. Run the backend tests, ruff and the frontend build.
 4. Tell me which live test to repeat.
 
-Keep the ten rules in CLAUDE.md. In particular, never let the language model choose a price or see a
+Keep the rules in CLAUDE.md. In particular, never let the language model choose a price or see a
 private limit. Never print, ask for or commit a key. I keep those in .env myself.
 
 Keep docs/test-results.md up to date as we go. Show me the changes and let me run the commit and push

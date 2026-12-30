@@ -68,6 +68,10 @@ export interface View {
   asking: boolean;
   practice: boolean;
   mediated: boolean;
+  // The host moved the agreed price nearer the middle.
+  evened: boolean;
+  // Nobody real is on the other side.
+  with_sample: boolean;
   market: boolean;
   // How to reach the other side, once a service is agreed.
   contact?: string;
@@ -219,7 +223,8 @@ export interface Config {
 
 /** What to call one side on this page. */
 export const speaker = (view: View, role: Role) => {
-  const name = role === "buyer" ? "Buyer" : "Seller";
+  const service = view.listing.kind === "service";
+  const name = role === "buyer" ? (service ? "Customer" : "Buyer") : service ? "Provider" : "Seller";
   if (view.direct !== role) return `${name}'s agent`;
   return view.viewer === role ? "You" : name;
 };

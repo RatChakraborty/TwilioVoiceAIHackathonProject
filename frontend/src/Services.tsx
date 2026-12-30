@@ -305,6 +305,7 @@ export function ProfilePage({ token }: { token: string }) {
     [token],
   );
   const active = profile?.orders.some((o) => ACTIVE.includes(o.status)) ?? false;
+  const booked = profile?.orders.some((o) => o.state === "WAITING") ?? false;
   useEffect(() => {
     load();
     // Orders come in by themselves, and faster while an agent is working down the list.
@@ -393,7 +394,7 @@ export function ProfilePage({ token }: { token: string }) {
         <section>
           <div className="heading">
             <h2>Who fits</h2>
-            {profile.next && (
+            {profile.next && !booked && (
               <button type="button" disabled={busy || active} onClick={next}>
                 Start with the best match
               </button>

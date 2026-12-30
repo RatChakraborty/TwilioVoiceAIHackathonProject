@@ -530,7 +530,10 @@ class Deals:
     async def confirm_handoff(self, deal: Deal, role: Role, code: str = "") -> None:
         async with deal.lock:
             try:
-                self._after_deal(deal).confirm(role, code)
+                handoff = self._after_deal(deal)
+                if role == "seller" and deal.people["buyer"].simulated:
+                    code = handoff.code  # Nobody is there to read it out.
+                handoff.confirm(role, code)
             finally:
                 self.save(deal)
             deal.table.audit.add("handed_over", role)
@@ -711,6 +714,7 @@ class Deals:
             "replay": turning_points(table, viewer) if table.status in FINISHED else [],
             "reveal": self._reveal(deal) if viewer == "buyer" else None,
             "market": bool(deal.customer_id),
+            "with_sample": viewer in deal.people and deal.people[other(viewer)].simulated,
         }
         if viewer in deal.people and deal.handoff and table.listing.kind == "service":
             view["contact"] = deal.people[other(viewer)].contact

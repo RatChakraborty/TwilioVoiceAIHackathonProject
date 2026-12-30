@@ -133,7 +133,7 @@ export function Finish({ view, token, config, onDone }: Props) {
           )}
           {paid && (
             <p>
-              Your handoff code is <strong className="code big">{handoff.code}</strong>
+              Your {service ? "job" : "handoff"} code is <strong className="code big">{handoff.code}</strong>
               <br />
               {view.practice
                 ? `In a real deal, you'd read it to the ${them} to release their money.`
@@ -177,7 +177,12 @@ export function Finish({ view, token, config, onDone }: Props) {
       {!buying && open && (
         <>
           {!paid && <p>The {them} hasn't paid here, so settle up when you meet.</p>}
-          {handoff.state === "WAITING" && (
+          {handoff.state === "WAITING" && view.with_sample && (
+            <button type="button" disabled={busy} onClick={() => send("handoff-code", { code: "" })}>
+              {service ? "Mark it done" : "Confirm handoff"}
+            </button>
+          )}
+          {handoff.state === "WAITING" && !view.with_sample && (
             <form
               className="copy"
               onSubmit={(event: FormEvent<HTMLFormElement>) => {

@@ -388,6 +388,7 @@ function Result({ view, token }: { view: View; token: string }) {
         {terms}
         {saved > 0 && `. That's ${dollars(saved)} below ${service ? "the usual price" : "asking"}`}.
       </p>
+      {view.evened && <p>The host moved the agreed price nearer the middle, so it works for both sides.</p>}
       {view.status === "PAID" && (
         <p>
           Paid{MODE[view.payment?.provider ?? ""]}

@@ -119,7 +119,13 @@ when the provider confirms that exact amount.
     │  ▲
     ▼  │
  PROBLEM ──► REFUNDED     the seller gives the money back
+
+ either open state ──► REFUNDED or CANCELLED     someone calls it off, paid or unpaid
 ```
+
+A provider or seller can cancel at any time. A buyer can cancel while nothing is paid or inside the free period, which
+is part of the digest that both sides approved. Later, their request waits for the other side's yes. The refund is
+always in full and happens once.
 
 The charge goes to the platform's Stripe account. When the handoff is confirmed, the seller receives
 the price less the card fee that Stripe reports for that charge. The seller's bank details go straight
@@ -129,13 +135,34 @@ has five tries at the code, and payouts and refunds each carry a fixed idempoten
 An unpaid deal can be paid later from the buyer's page. Stripe's webhook only prompts the server to
 look again, and the state always comes from Stripe's API.
 
-## Several sellers at once
+## The marketplace
 
-This is an experiment at `#/market` and isn't linked from the site.
+`market.py` keeps the profiles. A customer's profile holds a `Request` and a provider's holds a `Service`
+(`services.py`). `search.py` matches them, `visit.py` runs the same steps by voice, and `desk.py` holds the spoken
+sign-up forms. Every haggle it starts is an ordinary deal, with the same guard, approval and payment.
 
-`market.py` runs three tables in turn. When one seller agrees, the buyer's limit at the other tables
-tightens by what that deal already gains, so another seller has to beat it. The agent never mentions
-the other sellers. All of them stay open until the person picks one, and only one can be taken.
+**Search.** A provider is left out if the trade, area, days or place doesn't fit. The rest are scored:
+
+| Part | Points | How |
+| --- | --- | --- |
+| The job | 35 | Half for the right trade, half for how much of what they asked for is mentioned |
+| The price | 35 | Full marks up to 20% under the budget, falling to none at 30% over |
+| Days and places | 15 | How many of the customer's choices the provider can do |
+| Record | 15 | Finished orders against ones the provider cancelled |
+
+The usual price for the whole job decides the group: inside the budget, or up to 30% over it. Dearer services are only
+counted. In each group, real providers come before samples, then the higher score, then the lower price. A lowest
+price never plays a part, because the order would give it away. Providers see open requests ranked by fit alone, with
+no budget and no sign that it changed anything.
+
+**Moving on.** A hands-off customer's agent works down that list by itself, up to six providers in a row, and emails
+them if nobody fits. Otherwise it offers the next one after each haggle. Providers who want a say are never picked
+automatically. They get an email, and a call only on a number they have called from. One pair can haggle three times.
+
+**Evening out.** If agents agree on a service price that leaves one side under a quarter of the joint gain,
+`Table._even_out` moves it to a varied spot in the middle half before anyone approves. Both limits still hold.
+
+**Profiles** open with a private link or a six-digit code, can be deleted, and expire after 90 unused days.
 
 ## Replay
 
@@ -164,6 +191,9 @@ finished and how long the writing and whispers took. It holds no words or prices
 - An opponent can learn something from a pattern of offers. A listener who knows our engine typically
   guesses a limit to within about 3% of the asking price, even though each agent varies where it opens and
   settles. `eavesdrop.py` measures this, and a test fails if it gets easier.
+- When the host evens out a price, a person who knows the rule can guess roughly where the other limit is. It does
+  this only after both agents have agreed.
+- Nobody checks that a provider is who they say they are.
 - The speech check uses rules. It catches amounts, budget talk, rival buyers and
   made-up defects, but a model could
   still phrase something misleading that no rule covers.

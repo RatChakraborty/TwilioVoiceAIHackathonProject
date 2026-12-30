@@ -17,7 +17,7 @@ from .domain import Listing, Move, Role, Style, Terms, describe_package, dollars
 from .guard import check_options, check_speech
 from .llm import Model, ModelUnavailable
 from .money import amounts
-from .points import WEAKENS, carried, kind_of_reason
+from .points import WEAKENS, carried, content, kind_of_reason
 
 if TYPE_CHECKING:
     from .local_model import LocalModel
@@ -133,6 +133,9 @@ HARMLESS = re.compile(r"\b(?:no|not|never|without|barely|hardly)\b", re.IGNORECA
 BARELY, CLEARLY = 0.25, 0.6
 
 
+CONCEDES = re.compile(r"\b(but|though|still|even|nice|sure|yet|however|fair)\b|\?", re.IGNORECASE)
+
+
 def useful_facts(listing: Listing, role: Role) -> list[str]:
     """The facts that help this side. A buyer's agent has no reason to praise what it wants cheaper."""
     facts = [s for s in SENTENCE.split(listing.description) if s] + listing.facts
@@ -219,6 +222,21 @@ def gives_away(line: str, move: Move, quiet: Sequence[str]) -> str | None:
     return None
 
 
+def borrows(line: str, move: Move, listing: Listing, they_said: str) -> bool:
+    """Catch a buyer's agent that argues with the seller's own selling points. Answering one is fine."""
+    if move.role != "buyer":
+        return False
+    points = [s for s in SENTENCE.split(they_said) if "$" not in s]
+    points = [p for p in points + useful_facts(listing, "seller") if len(content(p)) > 1]
+    for sentence in SENTENCE.split(line):
+        own = move.remark and carried(move.remark, sentence) >= CLEARLY
+        if own or CONCEDES.search(sentence):
+            continue
+        if any(carried(point, sentence) >= CLEARLY for point in points):
+            return True
+    return False
+
+
 def fresh(line: str, earlier: Sequence[str]) -> str:
     """Leave out remarks already made on this call. A sentence with an amount always stays."""
     said = {s.lower() for text in earlier for s in SENTENCE.split(text)}
@@ -285,6 +303,8 @@ class Speaker:
                         problem = "half a point"
                 problem = problem or check_line(line, listing, move, history)
                 problem = problem or gives_away(line, move, quiet)
+                if not problem and borrows(line, move, listing, they_said):
+                    problem = "the other side's point"
                 if not problem and line.lower() not in said:
                     self.written += 1
                     self.said.append(line)

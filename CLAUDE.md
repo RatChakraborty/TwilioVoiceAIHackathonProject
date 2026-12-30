@@ -1,7 +1,8 @@
 # Hagglebot
 
-Two people's agents haggle over a live phone call, or one agent haggles with a person who has none. Each person
-hears the whole haggle and can coach their own agent privately. Entry for Track 1 of the Twilio Voice AI Hackathon.
+A voice marketplace for services. Customers and providers set up a profile, search in both directions, and their
+agents haggle over a live phone call, moving on to the next match when there is no deal. People can also haggle over
+a single item, with or without an agent of their own. Each person hears the whole haggle and can coach their own agent privately. Entry for Track 1 of the Twilio Voice AI Hackathon.
 
 Hagglebot is built alongside PACT (`RatChakraborty/Pact-Agentic-Commerce`), not on top of it. It
 carries over PACT's principles and keeps compatible field names so the two can merge later.
@@ -22,7 +23,10 @@ carries over PACT's principles and keeps compatible field names so the two can m
 8. Payments run in test mode unless `ENABLE_LIVE_PAYMENTS` is on and a live key is set. Both are
    needed. Practice and simulated deals never touch real money.
 9. Money leaves the platform once: to the seller after the handoff, or back to the buyer.
-10. Simulated sellers are always labelled as simulated.
+10. Simulated sellers, providers and customers are always labelled as simulated.
+11. A provider's lowest price never affects search results, and a provider never sees a customer's budget or any sign
+    of it. Real people rank before samples.
+12. Either side can cancel. A paid order is refunded once, in full. After the free period the provider has to agree.
 
 ## Commands
 
