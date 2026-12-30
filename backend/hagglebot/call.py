@@ -5,16 +5,19 @@ import logging
 import re
 
 from .deals import FINISHED, Deal, Deals
+from .desk import SEEKS, CustomerForm, ProviderForm, side_of
 from .domain import Role
-from .leg import Leg, Send
+from .leg import NUMBER, Leg, Send
 from .money import UNITS
+from .people import Profile
 from .table import TableError
+from .visit import Visit
 
 log = logging.getLogger(__name__)
 
 WELCOME = (
-    "Hi, I'm Hagglebot, an AI that haggles. Key in your code, say practice, "
-    "or say challenge to face me yourself."
+    "Hi, I'm Hagglebot, an AI that haggles. Tell me what you need or offer, "
+    "key in your code, or say practice or challenge."
 )
 BUSY = "Hi, this is Hagglebot. Every table is busy right now. Please call back in a few minutes."
 WHO_TALKS = (
@@ -35,6 +38,8 @@ PRACTICE = re.compile(
 )
 BIKE = re.compile(r"\bbike|bicycle\b", re.IGNORECASE)
 MAX_CODE_TRIES = 4
+# The ticket that the browser phone uses to reach the marketplace.
+MARKET = "market"
 
 
 def spoken_code(text: str) -> str:
@@ -56,12 +61,19 @@ class Call:
         self.reports = 0
         self.inbox: asyncio.Queue[tuple[str, float]] = asyncio.Queue()
         self.worker: asyncio.Task | None = None
+        # The number they called from. The browser phone has none.
+        self.number = ""
+        self.wanted_digits = 6
+        self.clock: asyncio.Timeout | None = None
+        self.extra_time = 3
 
     async def on_message(self, message: dict) -> None:
         """Handle one Conversation Relay message. Never blocks, so playback reports keep flowing."""
         kind = message.get("type")
         if kind == "setup":
             if self.worker is None:
+                if not self.browser and NUMBER.fullmatch(str(message.get("from", ""))):
+                    self.number = message["from"]
                 ticket = str((message.get("customParameters") or {}).get("ticket", ""))
                 self.worker = asyncio.create_task(self._work(ticket))
         elif kind == "prompt":
@@ -92,7 +104,7 @@ class Call:
         if self.deal or not digit.isdigit():
             return
         self.digits += digit
-        if len(self.digits) == 6:
+        if len(self.digits) == self.wanted_digits:
             self._receive(" ".join(self.digits))
             self.digits = ""
 
@@ -102,7 +114,7 @@ class Call:
     async def _work(self, ticket: str) -> None:
         try:
             limit = self.deals.settings.max_call_seconds
-            async with asyncio.timeout(limit):
+            async with asyncio.timeout(limit) as self.clock:
                 await self._conversation(ticket)
         except TimeoutError:
             await self.leg.tell("We're out of time for this call. Thanks for trying Hagglebot.")
@@ -114,7 +126,42 @@ class Call:
             await self.leg.tell("Sorry, something went wrong on our side. Please call again.")
             await self.leg.hang_up()
 
+    def more_time(self) -> None:
+        """Moving on to another provider starts the clock again, a few times at most."""
+        if self.clock and self.extra_time:
+            self.extra_time -= 1
+            limit = self.deals.settings.max_call_seconds
+            self.clock.reschedule(asyncio.get_running_loop().time() + limit)
+
+    async def show_page(self, profile: Profile) -> None:
+        """Hand the browser phone a link to the page for what was just said."""
+        if self.browser:
+            await self.leg.send({"type": "page", "token": profile.person.token})
+
+    async def digits_from(self, question: str, count: int) -> str:
+        """Ask for a number, keyed in or spoken."""
+        self.wanted_digits = count
+        await self.leg.say(question)
+        text, _ = await self.inbox.get()
+        self.wanted_digits = 6
+        return spoken_code(text)
+
+    def drain(self) -> None:
+        """Forget what was said during a haggle, so it can't answer the next question."""
+        self.deal = None
+        while not self.inbox.empty():
+            self.inbox.get_nowait()
+
+    async def live(self, deal: Deal, role: Role) -> None:
+        self.deal, self.role, self.leg.role = deal, role, role
+        await self._live()
+
     async def _conversation(self, ticket: str) -> None:
+        visit = Visit(self)
+        if ticket == MARKET or (member := ticket and self.deals.market.by_token(ticket)):
+            await (self._marketplace(visit) if ticket == MARKET else visit.back(member))
+            await self.leg.hang_up()
+            return
         if ticket:
             found = self.deals.by_token(ticket)
         elif self.browser:
@@ -124,28 +171,58 @@ class Call:
             await self.leg.hang_up()
             return
         else:
-            found = await self._lobby()
+            found = await self._lobby(visit)
+            if isinstance(found, str):
+                await self.leg.hang_up()
+                return
         if found is None:
             await self.leg.tell("I couldn't find that deal. Please check the link and try again.")
             await self.leg.hang_up()
             return
         self.deal, self.role = found
         self.leg.role = self.role
+        if self.deal.handoff and self.deal.handoff.open:
+            deal, self.deal = self.deal, None
+            await visit.order(deal, self.role)
+            await self.leg.hang_up()
+            return
         if self.deal.table.status in FINISHED:
             await self.leg.tell("That deal is already finished. Thanks for calling.")
             await self.leg.hang_up()
             return
         if self.role not in self.deal.table.mandates and not await self._choose():
             await self._brief()
+        deal = self.deal
         await self._live()
+        if deal.customer_id and self.role == "buyer" and self.leg.open:
+            if customer := self.deals.market.profiles.get(deal.customer_id):
+                await visit.after(customer, deal)
+            await self.leg.hang_up()
 
-    async def _lobby(self) -> tuple[Deal, Role] | None:
+    async def _marketplace(self, visit: Visit) -> None:
+        """The browser's way in, with no deal and no code."""
+        await self.leg.say("Hi, I'm Hagglebot. What service do you need, or what do you offer?")
+        text, _ = await self.inbox.get()
+        await visit.sign_up(
+            ProviderForm(text) if side_of(text) == "provider" else CustomerForm(text)
+        )
+
+    async def _lobby(self, visit: Visit) -> tuple[Deal, Role] | str | None:
+        """Find out what they called for. Returns their deal, or "served" after a marketplace call."""
         await self.leg.say(WELCOME)
         while self.tries < MAX_CODE_TRIES:
             text, _ = await self.inbox.get()
             code = spoken_code(text)
             if len(code) == 6 and (found := self.deals.by_code(code)):
                 return found
+            if len(code) == 6 and (member := self.deals.market.by_code(code)):
+                await visit.back(member)
+                return "served"
+            if side := side_of(text):
+                await visit.sign_up(
+                    ProviderForm(text) if side == "provider" else CustomerForm(text)
+                )
+                return "served"
             alone = CHALLENGE.search(text)
             if alone or BIKE.search(text) or (PRACTICE.search(text) and len(code) < 4):
                 sample = "bike" if BIKE.search(text) else "couch"
@@ -153,8 +230,13 @@ class Call:
                 if alone:
                     await self.deals.seat_direct(deal, "buyer")
                 return deal, "buyer"
+            if len(code) < 4 and SEEKS.search(text):
+                await visit.sign_up(CustomerForm())
+                return "served"
             self.tries += 1
-            await self.leg.say("I didn't find that code. Try it again, or say practice.")
+            await self.leg.say(
+                "I didn't find that. Key in your code, tell me what service you need, or say practice."
+            )
         return None
 
     async def _choose(self) -> bool:
@@ -206,11 +288,20 @@ class Call:
                 if mandate.auto_close
                 else "You're all set. Stay on the line and we'll start when the other side is ready."
             )
-        while not room.done.is_set():
-            text, said_at = await self.inbox.get()
-            if not self._in_room:
-                return  # The person picked up on another phone, and that one speaks for them.
-            await room.hear(self.role, text, said_at)
+        over = asyncio.create_task(room.done.wait())
+        try:
+            while not room.done.is_set():
+                heard = asyncio.create_task(self.inbox.get())
+                await asyncio.wait({heard, over}, return_when=asyncio.FIRST_COMPLETED)
+                if not heard.done():
+                    heard.cancel()
+                    return
+                text, said_at = heard.result()
+                if not self._in_room:
+                    return  # The person picked up on another phone, and that one speaks for them.
+                await room.hear(self.role, text, said_at)
+        finally:
+            over.cancel()
 
     async def closed(self) -> None:
         """The line dropped or the person hung up."""

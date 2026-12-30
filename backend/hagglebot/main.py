@@ -125,6 +125,7 @@ def create_app(settings: Settings | None = None, deals: Deals | None = None) -> 
     phone = Phone(settings, deals)
     if phone.can_call:
         deals.call_with_result = phone.ring_with_result
+        deals.call_to_join = phone.ring_to_join
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):

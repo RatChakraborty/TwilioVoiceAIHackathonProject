@@ -85,6 +85,10 @@ class Handoff:
         self.cancel_asked, self.cancel_reason, self.cancelled_by = False, reason, role
 
     @property
+    def open(self) -> bool:
+        return self.state not in CLOSED
+
+    @property
     def outcome(self) -> str:
         return "asked" if self.cancel_asked else "cancelled"
 

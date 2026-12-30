@@ -279,14 +279,23 @@ def customer_mandate(request: Request, listing: Listing) -> Mandate:
 # Understanding one sentence, such as "I need a deep clean on Saturday in Pittsburgh for under 150"
 
 ZIP = re.compile(r"\b\d{5}\b")
-HOURS = re.compile(rf"\b(\d{{1,2}}|{'|'.join(list(UNITS)[1:13])}|an) hours?\b", re.IGNORECASE)
+# Numbers that count something other than money.
+COUNTS = re.compile(
+    r"(?<![$\d])\b\d+[\s-]+(?:people|persons?|guests|kids|children|year|month|week|bed\w*|bath\w*|rooms?|square|sq|"
+    r"windows?|boxes|items?|pages?|photos?|miles?|minutes?|dogs?|cats?|songs?|shelves|pieces?|stairs|floors?|x)\b",
+    re.IGNORECASE,
+)
+HOURS = re.compile(
+    rf"\b(\d{{1,2}}|{'|'.join(list(UNITS)[1:13])}|(?<=for )an) hours?\b", re.IGNORECASE
+)
 NUMBER = rf"(?:\$?\d[\d,.]*|(?:{'|'.join(sorted(WORDS, key=len, reverse=True))}|a)\b(?:[\s-]+(?:and\s+)?(?:{'|'.join(sorted(WORDS, key=len, reverse=True))})\b)*)"
 PRICE = re.compile(
     r"[,.;]?\s*(?:and |but )*(?:my (?:budget|max|maximum|limit)(?: is)?|(?:i can|i'd|i could|i'll|i want to) (?:pay|spend|do|go)|"
     r"for|under|up to|at most|max(?:imum)?(?: of)?|around|about|less than|no more than|below|i have|with|budget of|"
-    r"i(?:'m| am) looking to spend|charge|charging|at)*\s*(?:(?:up to|under|around|about|at most|less than|no more than|only)\s+)*"
+    r"i(?:'m| am) looking to spend|usually|normally|charge|charging|it's|at)*\s*(?:(?:up to|under|around|about|at most|less than|no more than|only)\s+)*"
     + NUMBER
-    + r"\s*(?:k\b|dollars?|bucks)?(?:\s+(?:max(?:imum)?|tops|or less|at (?:the )?most))?",
+    + r"(?:\s*(?:k\b|dollars?|bucks))?(?:\s+(?:max(?:imum)?|tops|or less|at (?:the )?(?:most|least|lowest|minimum)|"
+    r"(?:an?|per|each|for the) (?:job|hour|visit|session|time)))?",
     re.IGNORECASE,
 )
 DAYS = [
@@ -297,10 +306,7 @@ DAYS = [
         r"weekdays?|mondays?|tuesdays?|wednesdays?|thursdays?|fridays?|during the week|daytime",
     ),
 ]
-ANY_DAY = re.compile(
-    r"\b(?:any ?time|any day|whenever|flexible|don't mind|doesn't matter|either|all of them|every day)\b",
-    re.IGNORECASE,
-)
+ANY_DAY = re.compile(r"\b(?:any ?time|any day|whenever|every day|seven days)\b", re.IGNORECASE)
 DAY = re.compile(
     rf",?\s*(?:\b(?:on|this|next|for|a|an|the|in|any|every|some)\s+)*\b(?:{'|'.join(p for _, p in DAYS)})\b(?:\s+(?:morning|afternoon|or|and)\b)?",
     re.IGNORECASE,
@@ -317,10 +323,25 @@ PLACES = [
     ),
 ]
 IN_AREA = re.compile(r"\b(?:in|around|near|at)\s+((?:[A-Z][\w.'-]*)(?:\s+[A-Z][\w.'-]*){0,3})")
+MONTHS = {
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+}
+LAST = re.compile(r",\s*([A-Z][a-z]+(?: [A-Z][a-z]+){0,2})\W*$")
 LEAD = re.compile(
-    r"^(?:(?:hi|hello|hey|um|uh|so|yeah|yes|okay|ok|well|please)[,.\s]+)*(?:(?:i(?:'m| am)?|we(?:'re| are)?|can you|could you|help me|let's)\s+)?"
+    r"^(?:(?:hi|hello|hey|um|uh|so|yeah|yes|okay|ok|well|please)[,.\s]+)*(?:(?:i(?:'m| am)?|we(?:'re| are)?|can (?:you|some(?:one|body)|anyone)|could you|help me|let's)\s+)?"
     r"(?:(?:really\s+)?(?:need|want|would like|'d like|looking for|look for|find|hire|get|book|search for|searching for|after)\s+)*"
-    r"(?:me\s+)?(?:to\s+(?:find|hire|book|get)\s+)?(?:(?:some(?:one|body)|a person|a service)\s+(?:to|who can|that can)\s+)?(?:(?:an?|some)\s+)?",
+    r"(?:me\s+)?(?:to\s+(?:find|hire|book|get)\s+)?(?:an?\s+(?:service\s+)?(?:provider|service)\s+(?:for|to|that does)\s+)?(?:(?:some(?:one|body)|a person|a service)\s+(?:to|who can|that can)\s+)?(?:(?:an?|some)\s+)?",
     re.IGNORECASE,
 )  # fmt: skip
 
@@ -350,11 +371,10 @@ def area_in(text: str, asked: bool = False) -> str:
     """A city or ZIP code. When it was just asked for, a bare answer counts too."""
     if found := ZIP.search(text):
         return found[0]
-    skip = {w.capitalize() for _, words in DAYS for w in re.findall(r"[a-z]{5,}", words)}
-    for found in IN_AREA.finditer(text):
-        if found[1].split()[0].rstrip(".") not in skip:
+    for found in [*IN_AREA.finditer(text), *LAST.finditer(text)]:
+        if not days_in(found[1]) and found[1].split()[0] not in MONTHS:
             return found[1].rstrip(".")
-    if not asked:
+    if not asked or re.fullmatch(r"\W*(?:no|nope|yes|yeah|none|not sure)\W*", text, re.IGNORECASE):
         return ""
     bare = re.sub(
         r"^\W*(?:(?:it's|i'm|i am|we're|that's|just|the|in|around|near|from|live)\s+)*",
@@ -367,25 +387,32 @@ def area_in(text: str, asked: bool = False) -> str:
 
 
 def money_in(text: str) -> list[int]:
-    return amounts(HOURS.sub(" ", ZIP.sub(" ", text)))
+    return amounts(COUNTS.sub(" ", HOURS.sub(" ", ZIP.sub(" ", text))))
 
 
 def need_in(text: str) -> str:
     """What they want done, without the price, the day and the place, which are kept apart."""
     area = area_in(text)
-    text = PRICE.sub(lambda m: "" if money_in(m[0]) else m[0], ZIP.sub(" ", text))
-    text = HOURS.sub(" ", DAY.sub("", text))
+    budget = max(money_in(text), default=None)
+
+    def drop(match: re.Match) -> str:
+        """Leave out what they'd pay, but keep a number that's part of the job."""
+        money = money_in(match[0])
+        return " " if money and (money[0] == budget or "$" in match[0]) else match[0]
+
+    text = PRICE.sub(drop, ZIP.sub(" ", text))
+    text = HOURS.sub(" ", DAY.sub("", ANY_DAY.sub("", text)))
     for _, words in PLACES:
         text = re.sub(rf",?\s*\b(?:{words})\b", "", text, flags=re.IGNORECASE)
     if area:
-        text = re.sub(rf"\s*\b(?:in|around|near|at)\s+{re.escape(area)}\b", "", text)
+        text = re.sub(rf"\s*(?:,|\b(?:in|around|near|at))\s+{re.escape(area)}\b", "", text)
     text = LEAD.sub("", " ".join(text.split()).strip(" ,.;?!"), count=1)
     text = re.sub(
         r"(?:[\s,.;]+(?:for|on|in|and|at|under|please|or|to|but|the|this))+$",
         "",
         text.strip(" ,.;?!"),
     )
-    text = " ".join(text.split())
+    text = re.sub(r"\s+([,.;])", r"\1", " ".join(text.split()))
     return (text[:1].upper() + text[1:])[:160]
 
 

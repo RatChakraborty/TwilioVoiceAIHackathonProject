@@ -145,7 +145,9 @@ def problem(text: str, limit_minor: int | None = None) -> str:
 def tidy(text: str) -> str:
     """One point as the agent would say it. Safe to use on text that is already tidy."""
     text = START.sub("", " ".join(text.replace("\u2019", "'").split())).strip(" ,.;:!?-")
-    return third_person(text)[:LONGEST].rstrip()
+    if not re.search(r"\bmy client\b", text, re.IGNORECASE):
+        text = third_person(text)
+    return text[:LONGEST].rstrip()
 
 
 def to_client(point: str) -> str:

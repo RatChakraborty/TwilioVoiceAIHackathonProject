@@ -5,6 +5,7 @@ table, guard, approvals, payment and email as any other. When a haggle ends with
 list is tried, until one works out or the list ends.
 """
 
+import asyncio
 import hmac
 import logging
 import secrets
@@ -329,6 +330,8 @@ class Marketplace:
             )
             if one.person.email:
                 await self.deals.mailer.send(one.person.email, *words)
+            if one.person.phone and self.deals.call_to_join:
+                self.deals.keep(asyncio.create_task(self.deals.call_to_join(deal, role)))
 
     def next_up(self, customer: Profile) -> tuple[Profile, Match] | None:
         """The best provider this customer hasn't tried. One who has to be called over is only tried by choice."""

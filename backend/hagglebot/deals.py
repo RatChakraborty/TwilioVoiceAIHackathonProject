@@ -118,6 +118,8 @@ class Deals:
         self.watchers: dict[str, set[Callable[[], None]]] = {}
         # Set by the phone layer. Called when a hands-off person should hear the result.
         self.call_with_result: Callable | None = None
+        # The same, for someone who wants to be on the line when a marketplace match comes in.
+        self.call_to_join: Callable | None = None
         self._tasks: set[asyncio.Task] = set()
         # Haggles that are running, and the ones that are ready and wait for a free table.
         self.live: set[str] = set()
@@ -334,10 +336,10 @@ class Deals:
             if waiting := self._waits.get(deal.id):
                 waiting.cancel()
             self._waits[deal.id] = asyncio.create_task(self._wait_for_table(deal))
-            self._keep(self._waits[deal.id])
+            self.keep(self._waits[deal.id])
         return True
 
-    def _keep(self, task: asyncio.Task) -> None:
+    def keep(self, task: asyncio.Task) -> None:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
@@ -347,13 +349,13 @@ class Deals:
             room.coaches["buyer"].cap = deal.hold.amount_minor
         self.live.add(deal.id)
         task = room.start()
-        self._keep(task)
+        self.keep(task)
 
         def finished(_: asyncio.Task) -> None:
             self.live.discard(deal.id)
             self._next()
             if deal.customer_id:
-                self._keep(asyncio.create_task(self.market.finished(deal)))
+                self.keep(asyncio.create_task(self.market.finished(deal)))
 
         task.add_done_callback(finished)
 
@@ -518,7 +520,7 @@ class Deals:
 
     @staticmethod
     def _open(deal: Deal) -> bool:
-        return bool(deal.handoff and deal.handoff.state in ("WAITING", "PROBLEM"))
+        return bool(deal.handoff and deal.handoff.open)
 
     def _after_deal(self, deal: Deal) -> Handoff:
         if deal.handoff is None:

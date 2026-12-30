@@ -5,12 +5,16 @@ The browser phone and the tests use the same messages, so they exercise the same
 
 import asyncio
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from .domain import Role
 
 log = logging.getLogger(__name__)
+
+# US and Canadian numbers only, which rules out most toll fraud.
+NUMBER = re.compile(r"\+1[2-9]\d{2}[2-9]\d{6}")
 
 # Each agent gets its own voice by using a different English locale, set up in the TwiML.
 VOICE_LANG: dict[Role, str] = {"buyer": "en-US", "seller": "en-GB"}

@@ -17,7 +17,7 @@ def seconds(line: str) -> float:
 @pytest.mark.parametrize(
     "words, answers, most",
     [
-        ("practice", ["two thirty, and I can pay cash", "yes"], 29),
+        ("practice", ["two thirty, and I can pay cash", "yes"], 30),
         ("challenge", [], 15),
     ],
 )
@@ -26,7 +26,7 @@ async def test_the_first_offer_comes_quickly(tmp_path, words, answers, most):
     deals = Deals(settings(tmp_path), timing=QUICK)
     line = Line(deals)
     await line.send(type="setup")
-    await line.until("Key in your code")
+    await line.until("key in your code")
     await line.send(type="prompt", voicePrompt=words)
     for cue, reply in zip(["the most you'd pay", "Right?"], answers, strict=False):
         await line.until(cue)

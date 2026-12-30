@@ -444,3 +444,19 @@ def test_bad_profiles_are_refused_with_a_reason(client):  # noqa: F811
     dear = service().model_dump() | {"floor_minor": 20_000}
     refused = client.post(path, json={"service": dear})
     assert refused.status_code == 409 and "usual price" in refused.json()["detail"]
+
+
+async def test_someone_who_wants_a_say_is_called_on_the_number_they_called_from(deals):
+    rung = []
+
+    async def ring(deal, role):
+        rung.append((deal.id, role))
+
+    deals.call_to_join = ring
+    asker = add(deals, service(ask_first=True), "Pat", phone="+14125550123")
+    # A number typed on the web is only passed on after a deal, and never rung.
+    typed = add(deals, service(ask_first=True), "Lee", contact="+14125550124")
+    first = await deals.market.connect(add(deals, request()), asker.id)
+    await deals.market.connect(add(deals, request()), typed.id)
+    await asyncio.sleep(0.01)
+    assert rung == [(first.id, "seller")]

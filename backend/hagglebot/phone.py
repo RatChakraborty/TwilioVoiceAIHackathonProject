@@ -1,7 +1,6 @@
 """Twilio: request checks, TwiML, and optional outbound calls."""
 
 import logging
-import re
 import secrets
 import time
 
@@ -13,11 +12,9 @@ from twilio.twiml.voice_response import Connect, VoiceResponse
 from .config import Settings
 from .deals import Deal, Deals
 from .domain import Role, describe_package, dollars
-from .leg import VOICE_LANG
+from .leg import NUMBER, VOICE_LANG
 
 log = logging.getLogger(__name__)
-# US and Canadian numbers only, which rules out most toll fraud.
-NUMBER = re.compile(r"\+1[2-9]\d{2}[2-9]\d{6}")
 # Chosen to be easy to tell apart on a phone line.
 DEFAULT_VOICES = ("Amazon", {"buyer": "Joanna-Neural", "seller": "Brian-Neural"})
 CALLS_PER_PERSON = 3
@@ -114,10 +111,16 @@ class Phone:
             raise CallError("The call didn't go through. Please dial in instead.") from None
 
     async def ring_with_result(self, deal: Deal, role: Role) -> None:
+        await self._try(deal, role, "result")
+
+    async def ring_to_join(self, deal: Deal, role: Role) -> None:
+        await self._try(deal, role, "live")
+
+    async def _try(self, deal: Deal, role: Role, purpose: str) -> None:
         try:
-            await self.ring(deal, role, "result")
+            await self.ring(deal, role, purpose)
         except CallError as error:
-            log.info("no result call: %s", error)
+            log.info("no %s call: %s", purpose, error)
 
     def redeem(self, ticket: str) -> tuple[Deal, Role] | None:
         expires, deal_id, role = self.tickets.get(ticket, (0, "", "buyer"))

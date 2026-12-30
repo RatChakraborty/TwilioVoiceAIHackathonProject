@@ -196,7 +196,7 @@ def test_inbound_call_finds_a_deal_by_keypad_code(client):
     signed = {"X-Twilio-Signature": url}
     with client.websocket_connect("/relay", headers=signed) as socket:
         socket.send_json({"type": "setup", "callSid": "CA1"})
-        assert "Key in your code" in socket.receive_json()["token"]
+        assert "key in your code" in socket.receive_json()["token"]
         for digit in code:
             socket.send_json({"type": "dtmf", "digit": digit})
         assert "talk to the other side's agent" in socket.receive_json()["token"]
@@ -211,7 +211,7 @@ def test_inbound_practice_needs_no_code(client):
         heard = talk(
             socket,
             [
-                ("Key in your code", "practice please"),
+                ("key in your code", "practice please"),
                 ("the most you'd pay", "240"),
                 ("Right?", "yes"),
                 ("Do you accept", "no"),
