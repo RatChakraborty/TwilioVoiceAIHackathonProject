@@ -25,19 +25,27 @@ export function Home({ config }: { config: Config }) {
           You listen in.
         </h1>
         <p className="lead">
-          Tell your agent the most you'd pay and what's on your side. It bargains out loud with the
-          other person, or with their agent, while you listen. Speak up any time and only your agent
+          Tell your agent what you need and the most you'd pay. It finds who fits, bargains out loud while
+          you listen, and moves on until a price works for both sides. Speak up any time and only your agent
           hears you.
         </p>
+        <div className="quick doors">
+          <a className="button" href="#/services">
+            Find a service
+          </a>
+          <a className="button plain" href="#/offer">
+            Offer a service
+          </a>
+        </div>
         {config.phone_number && (
           <p className="dial">
-            Call <a href={`tel:${config.phone_number}`}>{config.phone_number}</a> and say “practice”, or say “challenge” to face the agent yourself.
+            Call <a href={`tel:${config.phone_number}`}>{config.phone_number}</a> and say what you need, “practice” to try it, or “challenge” to face the agent yourself.
           </p>
         )}
       </section>
 
       <section>
-        <h2>Haggle for one of these now</h2>
+        <h2>Or practice on one of these</h2>
         <p className="quiet">The seller is simulated and has a secret lowest price.</p>
         <div className="tags">
           {Object.entries(config.samples).map(([id, item]) => (
@@ -131,6 +139,16 @@ export function Home({ config }: { config: Config }) {
           <dd>Agents bargain hard, but they can't invent another buyer or a fake deadline.</dd>
           <dt>Both people say yes</dt>
           <dd>A deal needs a yes from each side to exactly the same terms.</dd>
+          <dt>Neither side gets squeezed</dt>
+          <dd>
+            When agents agree on a service at a price that leaves one side with little, the host moves it
+            nearer the middle before anyone says yes.
+          </dd>
+          <dt>Plans change</dt>
+          <dd>
+            Either side can cancel on their page or by phone. A paid order is refunded in full, and after the
+            free period the provider has to agree.
+          </dd>
         </dl>
       </section>
     </>

@@ -729,6 +729,8 @@ class Deals:
                 "code": person.code,
                 "invited": person.invited,
                 "payout_ready": person.account_ready,
+                # Their own marketplace page, to go back to the search.
+                "profile": self.market.link(deal, viewer),
             }
         return view
 

@@ -42,6 +42,8 @@ export function usePhone(ticket: string) {
   const [said, setSaid] = useState<Said[]>([]);
   const [listening, setListening] = useState(false);
   const [muted, setMuted] = useState(false);
+  // The private page for what was said on this call.
+  const [page, setPage] = useState("");
 
   const send = useCallback((message: object) => {
     if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(message));
@@ -100,7 +102,8 @@ export function usePhone(ticket: string) {
       if (message.type === "text") {
         note(message.lang, message.token);
         speak(message.token, message.lang);
-      } else if (message.type === "end") line.close();
+      } else if (message.type === "page") setPage(message.token);
+      else if (message.type === "end") line.close();
     };
     line.onclose = () => {
       if (socket.current !== line) return;
@@ -159,6 +162,7 @@ export function usePhone(ticket: string) {
     said,
     listening,
     muted,
+    page,
     dial,
     hangUp,
     say,

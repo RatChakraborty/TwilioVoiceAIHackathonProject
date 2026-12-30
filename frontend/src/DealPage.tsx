@@ -12,7 +12,8 @@ import {
   useDeal,
 } from "./api";
 import { OfferChart } from "./OfferChart";
-import { canListen, usePhone } from "./phone";
+import { PhoneBox } from "./PhoneBox";
+import { usePhone } from "./phone";
 import { Preferences, readValues, StyleField } from "./Preferences";
 
 const DONE = ["ACCEPTED", "PAID", "NO_DEAL", "CANCELLED"];
@@ -39,8 +40,10 @@ export function DealPage(props: { token?: string; dealId?: string; config: Confi
       <header className="deal-head">
         <h1>{view.listing.title}</h1>
         <p>
-          Asking {dollars(view.listing.asking_minor)}. {view.listing.description}
+          {view.listing.kind === "service" ? "Usually" : "Asking"}{" "}
+          {dollars(view.listing.asking_minor)}. {view.listing.description}
         </p>
+        {view.listing.job.length > 0 && <p>The job: {view.listing.job.join(". ")}.</p>}
         <Progress view={view} />
         {role && (
           <p className="quiet">
@@ -52,6 +55,7 @@ export function DealPage(props: { token?: string; dealId?: string; config: Confi
         )}
       </header>
       {done && <Result view={view} token={token} />}
+      {done && view.me?.profile && <KeepLooking view={view} profile={view.me.profile} />}
       {done && <Finish view={view} token={token} config={config} onDone={setView} />}
       {done && <Replay view={view} />}
       <div className={role ? "room" : "room wide"}>
@@ -374,6 +378,7 @@ function Result({ view, token }: { view: View; token: string }) {
     .map((i) => i.options.find((o) => o.id === view.terms?.options[i.id])?.phrase)
     .filter(Boolean)
     .join(", ");
+  const service = view.listing.kind === "service";
   const held = view.payment?.amount_minor ?? 0;
   const released = held - (view.payment?.captured_minor ?? 0);
   return (
@@ -381,7 +386,7 @@ function Result({ view, token }: { view: View; token: string }) {
       <h2>Deal at {dollars(price)}</h2>
       <p>
         {terms}
-        {saved > 0 && `. That's ${dollars(saved)} below asking`}.
+        {saved > 0 && `. That's ${dollars(saved)} below ${service ? "the usual price" : "asking"}`}.
       </p>
       {view.status === "PAID" && (
         <p>
@@ -397,15 +402,49 @@ function Result({ view, token }: { view: View; token: string }) {
       {view.mail === "failed" && <p>The email couldn't be sent. This page has the full deal.</p>}
       {view.reveal && (
         <p className="reveal">
-          The simulated seller would have gone down to {dollars(view.reveal.seller)} for its
+          The simulated {service ? "provider" : "seller"} would have gone down to {dollars(view.reveal.seller)} for its
           favourite terms.
         </p>
       )}
-      {token && (
+      {view.contact && <p>Reach them at {view.contact}.</p>}
+      {token && !view.market && (
         <a className="button plain" href="#/">
           Haggle again
         </a>
       )}
+    </section>
+  );
+}
+
+/** After a marketplace haggle: on to the next provider, or back to the search. */
+function KeepLooking({ view, profile }: { view: View; profile: string }) {
+  const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState(false);
+  const agreed = ["ACCEPTED", "PAID"].includes(view.status);
+  const over = view.handoff?.state === "REFUNDED" || view.handoff?.state === "CANCELLED";
+  const looking = view.viewer === "buyer" && (!agreed || over);
+  const next = async () => {
+    setBusy(true);
+    setProblem("");
+    try {
+      const deal = await call<{ token: string }>("/market/me/next", {}, profile);
+      location.hash = `#/me/${deal.token}`;
+    } catch (error) {
+      setProblem((error as Error).message);
+    }
+    setBusy(false);
+  };
+  return (
+    <section className="onward">
+      {looking && (
+        <button type="button" disabled={busy} onClick={next}>
+          Try the next provider
+        </button>
+      )}
+      <a className="button plain" href={`#/services/${profile}`}>
+        {view.viewer === "buyer" ? "Back to my search" : "Back to my service"}
+      </a>
+      {problem && <p className="problem" role="alert">{problem}</p>}
     </section>
   );
 }
@@ -418,19 +457,13 @@ interface HandsetProps {
 }
 
 function Handset({ view, token, config, phone }: HandsetProps) {
-  const [text, setText] = useState("");
   const role = view.viewer as Role;
   const mine = role === "buyer" ? "en-US" : "en-GB";
-  const live = phone.state === "on";
   const alone = view.direct === role;
   const who = (from: string) => {
     if (from === "me") return alone ? "You" : "You, in private";
     if (from === mine) return alone ? "Hagglebot" : "Your agent";
     return view.direct === other(role) ? `The ${other(role)}` : "Their agent";
-  };
-  const send = (words: string) => {
-    phone.say(words);
-    setText("");
   };
   const quick =
     view.asking
@@ -440,93 +473,37 @@ function Handset({ view, token, config, phone }: HandsetProps) {
           ? [role === "buyer" ? "That's too much" : "That's too low", "I'll take it"]
           : ["Hold firm", "Take that deal", "Walk away"]
         : [];
-  if (DONE.includes(view.status) && phone.state === "idle") return null;
+  const done = DONE.includes(view.status);
+  if (done && phone.state === "idle") return null;
   return (
-    <aside className="handset" aria-label="Your phone">
-      <div className="handset-top">
-        <strong>Your phone</strong>
-        {live && (
-          <button type="button" className="plain small" onClick={phone.mute} aria-pressed={phone.muted}>
-            {phone.muted ? "Sound off" : "Sound on"}
-          </button>
-        )}
-      </div>
-      <div className="screen" aria-live="polite" ref={(el) => void el?.scrollTo(0, el.scrollHeight)}>
-        {phone.said.length === 0 && (
-          <p className="quiet">
-            {alone
-              ? "Pick up and talk. You're speaking to the other side's agent, so it hears everything."
-              : "Pick up to listen in. Whatever you say here goes only to your own agent."}
-          </p>
-        )}
-        {phone.said.map((line) => (
-          <p
-            key={line.id}
-            className={`said ${line.from === "me" ? "me" : line.from === "en-US" ? "buyer" : "seller"}`}
-          >
-            <small>{who(line.from)}</small>
-            {line.text}
-          </p>
-        ))}
-      </div>
-      {live ? (
+    <PhoneBox
+      phone={phone}
+      who={who}
+      quick={quick}
+      placeholder={alone ? "Say something to their agent" : "Whisper to your agent"}
+      hint={
+        alone
+          ? "Pick up and talk. You're speaking to the other side's agent, so it hears everything."
+          : "Pick up to listen in. Whatever you say here goes only to your own agent."
+      }
+    >
+      {!done && (
         <>
-          {quick.length > 0 && (
-            <div className="quick">
-              {quick.map((words) => (
-                <button type="button" className="plain small" key={words} onClick={() => send(words)}>
-                  {words}
-                </button>
-              ))}
-            </div>
-          )}
-          <form
-            className="copy"
-            onSubmit={(e) => {
-              e.preventDefault();
-              send(text);
-            }}
-          >
-            <input
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder={alone ? "Say something to their agent" : "Whisper to your agent"}
-              aria-label={alone ? "Say something to their agent" : "Whisper to your agent"}
-            />
-            <button type="submit">Send</button>
-          </form>
-          {canListen && (
-            <button
-              type="button"
-              className={phone.listening ? "talk on" : "talk"}
-              onClick={phone.listening ? phone.stopTalking : phone.talk}
-            >
-              {phone.listening ? "Listening, tap when done" : "Tap to talk"}
+          {config.browser_phone && (
+            <button type="button" onClick={phone.dial}>
+              {phone.state === "ended" ? "Pick up again" : "Pick up here"}
             </button>
           )}
-          <button type="button" className="plain" onClick={phone.hangUp}>
-            Hang up
-          </button>
+          {config.phone_number && (
+            <p className="quiet">
+              Or call <a href={`tel:${config.phone_number}`}>{config.phone_number}</a> and key in{" "}
+              <strong className="code">{view.me?.code}</strong>
+            </p>
+          )}
+          {config.outbound_calls && <CallMe token={token} />}
         </>
-      ) : (
-        !DONE.includes(view.status) && (
-          <>
-            {config.browser_phone && (
-              <button type="button" onClick={phone.dial}>
-                {phone.state === "ended" ? "Pick up again" : "Pick up here"}
-              </button>
-            )}
-            {config.phone_number && (
-              <p className="quiet">
-                Or call <a href={`tel:${config.phone_number}`}>{config.phone_number}</a> and key in{" "}
-                <strong className="code">{view.me?.code}</strong>
-              </p>
-            )}
-            {config.outbound_calls && <CallMe token={token} />}
-          </>
-        )
       )}
-    </aside>
+    </PhoneBox>
   );
 }
 

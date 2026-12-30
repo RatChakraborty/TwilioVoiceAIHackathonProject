@@ -47,3 +47,16 @@ export async function closeHandsOff(browser: Browser, payment: "test_card" | "no
   for (const page of [seller, buyer]) await expect(page.getByText("Finish the handoff")).toBeVisible();
   return { seller, buyer };
 }
+
+/** Searches for a cleaner and lets a hands-off agent close a deal with a simulated provider. */
+export async function book(page: Page) {
+  await page.goto("/#/services");
+  await page.getByLabel("What do you need done?").fill("deep clean of an apartment for 170");
+  await page.getByRole("button", { name: "Search" }).click();
+  await page.getByRole("button", { name: "Haggle with them" }).first().click();
+  await expect(page.locator("[name=budget]")).toHaveValue("170");
+  await page.fill("[name=name]", "Kim");
+  await page.getByText("Hands-off.").click();
+  await page.getByRole("button", { name: "Start haggling" }).click();
+  await expect(page.getByRole("heading", { name: /Deal at/ })).toBeVisible();
+}

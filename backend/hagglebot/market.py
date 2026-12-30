@@ -11,7 +11,7 @@ import logging
 import secrets
 from typing import TYPE_CHECKING
 
-from .domain import MAX_MINOR
+from .domain import MAX_MINOR, Role
 from .mailer import notice
 from .people import Person, Profile, new_code
 from .samples import CUSTOMERS, PROVIDERS
@@ -379,6 +379,11 @@ class Marketplace:
 
     def page_of(self, profile: Profile) -> str:
         return f"{self.deals.settings.public_url}/#/services/{profile.person.token}"
+
+    def link(self, deal: "Deal", role: Role) -> str | None:
+        """The token of this person's own profile, if the deal came from there and it still exists."""
+        owner = self.profiles.get(deal.customer_id if role == "buyer" else deal.provider_id)
+        return owner.person.token if owner and not owner.simulated else None
 
     # A person's own page
 

@@ -70,7 +70,7 @@ test("a reported problem ends in a refund", async ({ browser }) => {
   await buyer.fill("[name=note]", "One leg is broken");
   await buyer.getByText("Report it").click();
   await expect(seller.getByText("One leg is broken")).toBeVisible();
-  await seller.getByText("Cancel and refund").click();
-  await seller.getByRole("button", { name: /^Refund \$/ }).click();
+  await seller.getByRole("button", { name: "Cancel the deal" }).click();
+  await seller.getByRole("button", { name: /Cancel and refund/ }).click();
   await expect(buyer.getByText("is going back")).toBeVisible();
 });

@@ -21,6 +21,10 @@ export interface Issue {
   options: Option[];
 }
 export interface Listing {
+  kind: "item" | "service";
+  // What the customer ordered, for a service.
+  job: string[];
+  cancel_hours: number;
   title: string;
   description: string;
   asking_minor: number;
@@ -64,6 +68,10 @@ export interface View {
   asking: boolean;
   practice: boolean;
   mediated: boolean;
+  market: boolean;
+  // How to reach the other side, once a service is agreed.
+  contact?: string;
+  can_cancel?: "now" | "ask" | false;
   terms: Terms | null;
   approvals: Partial<Record<Role, string>>;
   lines: Line[];
@@ -86,27 +94,116 @@ export interface View {
   reveal: Record<string, number> | null;
   replay: { turn: number; text: string }[];
   handoff: {
-    state: "WAITING" | "PROBLEM" | "COMPLETE" | "REFUNDED";
+    state: "WAITING" | "PROBLEM" | "COMPLETE" | "REFUNDED" | "CANCELLED";
+    cancel_asked?: boolean;
+    cancel_refused?: boolean;
+    cancel_reason?: string;
+    cancelled_by?: Role | "";
     note?: string;
     code?: string;
     payout_id?: string;
     payout_minor?: number;
     fee_minor?: number;
   } | null;
-  me?: { name: string; email: string; code: string; payout_ready: boolean; invited: boolean };
+  me?: { name: string; email: string; code: string; payout_ready: boolean; invited: boolean; profile: string | null };
 }
-export interface Market {
+export type When = "weekday" | "evening" | "weekend";
+export type Where = "visit" | "shop" | "remote";
+export type Style = "friendly" | "tough" | "charming";
+export interface Service {
+  title: string;
+  about: string;
+  trade: string;
+  price_minor: number;
+  unit: "job" | "hour";
+  floor_minor: number;
+  when: Partial<Record<When, number>>;
+  where: Partial<Record<Where, number>>;
+  areas: string[];
+  terms: { label: string; options: string[] }[];
+  say: string[];
+  keep: string[];
+  style: Style;
+  cancel_hours: 0 | 24 | 72;
+  ask_first: boolean;
+  paused: boolean;
+}
+export interface Request {
+  need: string;
+  trade: string;
+  budget_minor: number;
+  hours: number;
+  when: When[];
+  where: Where[];
+  area: string;
+  must: string[];
+  say: string[];
+  keep: string[];
+  style: Style;
+  hands_off: boolean;
+  open: boolean;
+}
+export interface ServiceCard {
   id: string;
-  best: string | null;
-  steps: { seller: string; role: Role; price_minor: number | null; text: string }[];
-  sellers: {
-    id: string;
-    title: string;
-    description: string;
-    asking_minor: number;
-    terms: Terms | null;
-    package: string;
-  }[];
+  name: string;
+  simulated: boolean;
+  title: string;
+  about: string;
+  price_minor: number;
+  unit: "job" | "hour";
+  // For the whole job.
+  total_minor: number;
+  over_minor: number;
+  score: number;
+  why: string[];
+  unsure: string[];
+  when: When[];
+  where: Where[];
+  areas: string[];
+  cancel_hours: number;
+  ask_first: boolean;
+  tried: boolean;
+}
+export interface RequestCard {
+  id: string;
+  simulated: boolean;
+  need: string;
+  hours: number;
+  when: When[];
+  where: Where[];
+  area: string;
+  must: string[];
+  answers_now: boolean;
+  your_price_minor: number;
+  tried: boolean;
+}
+export interface Found {
+  in_budget: ServiceCard[];
+  close: ServiceCard[];
+  too_dear: number;
+}
+export interface Order {
+  token: string;
+  title: string;
+  job: string[];
+  with: string;
+  simulated: boolean;
+  status: Status;
+  state: NonNullable<View["handoff"]>["state"] | null;
+  price_minor: number | null;
+}
+export interface Profile {
+  kind: "customer" | "provider";
+  name: string;
+  email: string;
+  contact: string;
+  code: string;
+  service: Service | null;
+  request: Request | null;
+  orders: Order[];
+  found?: Found;
+  next?: string | null;
+  customers?: RequestCard[];
 }
 export interface Config {
   phone_number: string | null;
@@ -117,6 +214,7 @@ export interface Config {
   model: boolean;
   private_whispers: boolean;
   samples: Record<string, Listing>;
+  trades: Record<string, string>;
 }
 
 /** What to call one side on this page. */
