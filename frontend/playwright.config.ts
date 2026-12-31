@@ -2,7 +2,7 @@ import { defineConfig } from "@playwright/test";
 
 const PORT = 8123;
 // A fresh database each run, and no keys, so nothing real can be called or charged.
-const EMPTY = ["LOCAL_MODEL_PATH", "LLM_BASE_URL", "STRIPE_SECRET_KEY", "SENDGRID_API_KEY", "TWILIO_ACCOUNT_SID"];
+const EMPTY = ["LOCAL_MODEL_PATH", "LLM_BASE_URL", "STRIPE_SECRET_KEY", "SENDGRID_API_KEY", "TWILIO_ACCOUNT_SID", "GOOGLE_MAPS_API_KEY", "EBAY_CLIENT_ID"];
 
 export default defineConfig({
   testDir: "e2e",

@@ -4,14 +4,16 @@ import {
   call,
   dollars,
   type Found,
+  type Item,
   type Order,
   type Profile,
   type Request,
   type RequestCard,
   type ServiceCard,
 } from "./api";
+import { ItemList, Nearby, PlaceList } from "./Outside";
 import { PhoneBox } from "./PhoneBox";
-import { usePhone } from "./phone";
+import { type Heard, usePhone } from "./phone";
 import { RequestForm, ServiceForm, WHEN, WHERE } from "./ServiceForms";
 
 const EXAMPLES = ["Deep clean this weekend for 150", "Math tutor online, 2 hours, 90 dollars", "Fix a leaking sink for under 160"];
@@ -90,25 +92,52 @@ const open = async (token: string, id: string) => {
   location.hash = `#/me/${deal.token}`;
 };
 
+const wantsItem = /\b(buy|buying|purchase|for sale|second[- ]?hand|ebay)\b/i;
+
 /** Search first. A profile is only needed once there is someone to haggle with. */
 export function ServicesPage({ config }: { config: Config }) {
   const [text, setText] = useState("");
+  // Hiring someone and buying a thing are separate searches, and eBay's listings stay on their own.
+  const [buying, setBuying] = useState(false);
+  const [items, setItems] = useState<Item[] | null>(null);
+  const [heard, setHeard] = useState<Heard | null>(null);
+  const [searched, setSearched] = useState("");
   const [found, setFound] = useState<(Found & { heard: Partial<Request> }) | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
+  const clear = () => {
+    setFound(null);
+    setItems(null);
+    setHeard(null);
+    setPicked(null);
+    setProblem("");
+  };
   const search = async (words: string) => {
+    const thing = config.items && (buying || wantsItem.test(words));
+    clear();
+    setBuying(thing);
+    setSearched(words);
     setText(words);
     setBusy(true);
-    setProblem("");
-    setPicked(null);
     try {
-      setFound(await call("/market/search", { text: words }));
+      if (thing) setItems((await call<{ items: Item[] }>("/outside/items", { text: words })).items);
+      else setFound(await call("/market/search", { text: words }));
     } catch (error) {
       setProblem((error as Error).message);
     }
     setBusy(false);
   };
+  // What the phone is reading out replaces a typed search.
+  const show = useCallback((now: Heard) => {
+    setPicked(null);
+    setProblem("");
+    setHeard(now);
+    setBuying(Boolean(now.items));
+    setItems(now.items ?? null);
+    setFound(now.found ?? null);
+    if (now.found?.heard.need) setText(now.found.heard.need);
+  }, []);
   const joined = async (token: string) => {
     if (picked) {
       try {
@@ -124,14 +153,34 @@ export function ServicesPage({ config }: { config: Config }) {
   return (
     <>
       <header className="deal-head">
-        <h1>What do you need done?</h1>
+        <h1>{buying ? "What do you want to buy?" : "What do you need done?"}</h1>
         <p className="lead">
-          Say it in your own words. Your agent finds who fits, haggles with them for you, and moves on to the
-          next one until a price works for both of you.
+          {buying
+            ? "Search what's on eBay by typing here or by talking to Hagglebot. You buy it there."
+            : "Say it in your own words. Your agent finds who fits, haggles with them for you, and moves on to the next one until a price works for both of you."}
         </p>
       </header>
       <div className="room">
         <div>
+          {config.items && (
+            <fieldset className="choices kind">
+              <legend className="unseen">What are you looking for?</legend>
+              {[false, true].map((thing) => (
+                <label key={String(thing)}>
+                  <input
+                    type="radio"
+                    name="kind"
+                    checked={buying === thing}
+                    onChange={() => {
+                      clear();
+                      setBuying(thing);
+                    }}
+                  />
+                  <span>{thing ? "Buy something" : "Hire someone"}</span>
+                </label>
+              ))}
+            </fieldset>
+          )}
           <form
             className="copy search"
             onSubmit={(event: FormEvent<HTMLFormElement>) => {
@@ -145,14 +194,14 @@ export function ServicesPage({ config }: { config: Config }) {
               minLength={3}
               maxLength={300}
               required
-              aria-label="What do you need done?"
-              placeholder="Deep clean on Saturday in Pittsburgh for under 150"
+              aria-label={buying ? "What do you want to buy?" : "What do you need done?"}
+              placeholder={buying ? "Used road bike under 300" : "Deep clean on Saturday in Pittsburgh for under 150"}
             />
             <button type="submit" disabled={busy}>
               Search
             </button>
           </form>
-          {!found && (
+          {!found && !items && !heard && !buying && (
             <div className="quick examples">
               {EXAMPLES.map((words) => (
                 <button type="button" className="plain small" key={words} onClick={() => search(words)}>
@@ -168,6 +217,17 @@ export function ServicesPage({ config }: { config: Config }) {
               <button type="button" className="plain" onClick={() => setPicked("")}>
                 Set up my agent
               </button>
+              {!heard && <Nearby key={searched} config={config} text={searched} />}
+            </div>
+          )}
+          {picked === null && heard?.places && (
+            <div className="found">
+              <PlaceList places={heard.places} />
+            </div>
+          )}
+          {items && (
+            <div className="found">
+              <ItemList items={items} tests={config.items_are_tests} />
             </div>
           )}
           {found && picked !== null && (
@@ -188,21 +248,25 @@ export function ServicesPage({ config }: { config: Config }) {
             come to yours.
           </p>
         </div>
-        <DeskPhone config={config} />
+        <DeskPhone config={config} onHeard={show} />
       </div>
     </>
   );
 }
 
 /** The same thing by voice, for customers and providers. */
-function DeskPhone({ config }: { config: Config }) {
+function DeskPhone({ config, onHeard }: { config: Config; onHeard: (now: Heard) => void }) {
   const phone = usePhone("market");
+  const { heard } = phone;
+  useEffect(() => {
+    if (heard) onHeard(heard);
+  }, [heard, onHeard]);
   return (
     <PhoneBox
       phone={phone}
       who={(from) => (from === "me" ? "You" : from === "en-US" ? "Hagglebot" : "Provider's agent")}
       placeholder="Type instead of talking"
-      hint="Pick up and say what you need, or what you offer. You can do all of this by voice."
+      hint="Pick up and say what you need or offer, or say browse to look around. Results show up on this page as you hear them."
     >
       {phone.page && (
         <a className="button" href={`#/services/${phone.page}`}>
@@ -294,7 +358,7 @@ function CustomerTag({ card, onPick, busy }: { card: RequestCard; onPick: () => 
 const ACTIVE = ["DRAFT", "NEGOTIATING", "PROPOSED"];
 
 /** One customer's or provider's own page. */
-export function ProfilePage({ token }: { token: string }) {
+export function ProfilePage({ token, config }: { token: string; config: Config }) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [missing, setMissing] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -401,6 +465,9 @@ export function ProfilePage({ token }: { token: string }) {
             )}
           </div>
           <Results found={profile.found} busy={busy || active} onPick={(id) => run(() => open(token, id))} />
+          {request && !profile.next && !booked && !(request.where.length === 1 && request.where[0] === "remote") && (
+            <Nearby key={request.need + request.area} config={config} text={request.need} area={request.area} />
+          )}
         </section>
       )}
       {profile.customers && !editing && (

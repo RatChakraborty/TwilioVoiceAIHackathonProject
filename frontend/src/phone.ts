@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { socketUrl } from "./api";
+import { type Found, type Item, type Place, type Request, socketUrl } from "./api";
 
 interface Recognizer {
   lang: string;
@@ -23,6 +23,13 @@ export interface Said {
   text: string;
 }
 
+/** What a caller is hearing about, to show beside the call. */
+export interface Heard {
+  found?: Found & { heard: Partial<Request> };
+  places?: Place[];
+  items?: Item[];
+}
+
 function voiceFor(lang: string) {
   const voices = speechSynthesis.getVoices();
   return voices.find((v) => v.lang.replace("_", "-") === lang) ?? null;
@@ -44,6 +51,7 @@ export function usePhone(ticket: string) {
   const [muted, setMuted] = useState(false);
   // The private page for what was said on this call.
   const [page, setPage] = useState("");
+  const [heard, setHeard] = useState<Heard | null>(null);
 
   const send = useCallback((message: object) => {
     if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(message));
@@ -91,6 +99,7 @@ export function usePhone(ticket: string) {
 
   const dial = useCallback(() => {
     setSaid([]);
+    setHeard(null);
     const line = new WebSocket(socketUrl("/relay"));
     socket.current = line;
     line.onopen = () => {
@@ -103,6 +112,7 @@ export function usePhone(ticket: string) {
         note(message.lang, message.token);
         speak(message.token, message.lang);
       } else if (message.type === "page") setPage(message.token);
+      else if (message.type === "found") setHeard(message);
       else if (message.type === "end") line.close();
     };
     line.onclose = () => {
@@ -163,6 +173,7 @@ export function usePhone(ticket: string) {
     listening,
     muted,
     page,
+    heard,
     dial,
     hangUp,
     say,

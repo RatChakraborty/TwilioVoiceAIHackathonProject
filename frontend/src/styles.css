@@ -182,6 +182,18 @@ main > .result ~ .panel { margin-bottom: 24px; max-width: none; }
 .found > button { width: auto; }
 .facts { list-style: none; margin: 0; padding: 0; color: var(--soft); font-size: 0.92rem; }
 .facts li::first-letter { text-transform: uppercase; }
+.kind { border: 0; margin: 0 0 12px; padding: 0; }
+.outside { border-top: 1px solid var(--line); padding-top: 24px; }
+.outside .heading { margin-bottom: 8px; }
+.outside > p { margin: 8px 0; }
+/* Google sets how its name looks when there is no map: its own weight, size and grey, never restyled. */
+.google-maps { font: 400 14px/20px Roboto, Arial, sans-serif; letter-spacing: normal; color: #5e5e5e; white-space: nowrap; }
+@media (prefers-color-scheme: dark) { .google-maps { color: #ffffff; } }
+.rows { list-style: none; margin: 12px 0; padding: 0; }
+.rows li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; padding: 14px 0; border-top: 1px solid var(--line); }
+.rows li > div:first-child { display: grid; flex: 1 1 260px; }
+.reach { display: flex; align-items: center; gap: 16px; }
+.nearby { border-top: 1px solid var(--line); padding-top: 24px; }
 .aside { margin-top: 40px; max-width: 60ch; }
 .heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
 .stack { display: grid; gap: 20px; width: 100%; }

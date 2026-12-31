@@ -186,6 +186,23 @@ export interface Found {
   close: ServiceCard[];
   too_dear: number;
 }
+/** A business on Google Maps. It hasn't joined, so nobody can haggle with it. */
+export interface Place {
+  id: string;
+  name: string;
+  kind: string;
+  address: string;
+  url: string;
+}
+/** Something for sale on eBay. */
+export interface Item {
+  title: string;
+  price_minor: number;
+  shipping_minor: number | null;
+  condition: string;
+  number: string;
+  url: string;
+}
 export interface Order {
   token: string;
   title: string;
@@ -217,6 +234,10 @@ export interface Config {
   email: boolean;
   model: boolean;
   private_whispers: boolean;
+  // Whether searches also reach Google Maps and eBay.
+  places: boolean;
+  items: boolean;
+  items_are_tests: boolean;
   samples: Record<string, Listing>;
   trades: Record<string, string>;
 }

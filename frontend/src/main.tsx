@@ -3,6 +3,7 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { type Config, call, claimed } from "./api";
 import { DealPage } from "./DealPage";
+import { PrivacyPage } from "./Privacy";
 import { OfferPage, ProfilePage, ServicesPage } from "./Services";
 import { Home, NewDeal } from "./Start";
 import "./styles.css";
@@ -27,7 +28,8 @@ function App() {
   if (failed) body = <p className="problem" role="alert">The server isn't answering. Please reload the page.</p>;
   else if (config && page === "new") body = <NewDeal />;
   else if (config && page === "services")
-    body = link ? <ProfilePage key={link} token={link} /> : <ServicesPage config={config} />;
+    body = link ? <ProfilePage key={link} token={link} config={config} /> : <ServicesPage config={config} />;
+  else if (config && page === "privacy") body = <PrivacyPage config={config} />;
   else if (config && page === "offer") body = <OfferPage />;
   else if (config && page === "me") body = <DealPage key={key} token={key} config={config} />;
   else if (config && page === "deal") body = <DealPage key={key} dealId={key} config={config} />;
@@ -51,7 +53,8 @@ function App() {
         Hagglebot's agents are AI.{" "}
         {config?.payments === "stripe"
           ? "Practice deals never charge a real card."
-          : "Payments run in test mode, so no real money moves."}
+          : "Payments run in test mode, so no real money moves."}{" "}
+        <a href="#/privacy">Privacy and terms</a>
       </footer>
     </>
   );

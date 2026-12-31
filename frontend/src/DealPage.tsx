@@ -529,7 +529,7 @@ function CallMe({ token }: { token: string }) {
           Call me
         </button>
       </div>
-      <p className="quiet">{note || "You'll get a call from an AI agent about this deal only."}</p>
+      <p className="quiet">{note || "By pressing this, you agree to automated calls with an AI voice about this deal. Say “stop calling me” on a call to us to end them."}</p>
     </form>
   );
 }
