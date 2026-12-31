@@ -52,6 +52,17 @@ class Settings:
     # Real money. Both this switch and a live key are needed, so neither can happen by accident.
     live_payments: bool = field(default_factory=lambda: _flag("ENABLE_LIVE_PAYMENTS"))
     stripe_webhook_secret: str = field(default_factory=lambda: _env("STRIPE_WEBHOOK_SECRET"))
+    # Looking beyond the marketplace. Each search can cost money, so each has a daily limit.
+    google_maps_api_key: str = field(default_factory=lambda: _env("GOOGLE_MAPS_API_KEY"))
+    places_daily_cap: int = field(default_factory=lambda: int(_env("PLACES_DAILY_CAP", "150")))
+    places_phone_daily_cap: int = field(
+        default_factory=lambda: int(_env("PLACES_PHONE_DAILY_CAP", "30"))
+    )
+    ebay_client_id: str = field(default_factory=lambda: _env("EBAY_CLIENT_ID"))
+    ebay_client_secret: str = field(default_factory=lambda: _env("EBAY_CLIENT_SECRET"))
+    # eBay's test site has made-up listings. The real one needs eBay's approval first.
+    ebay_sandbox: bool = field(default_factory=lambda: _flag("EBAY_SANDBOX", True))
+    ebay_daily_cap: int = field(default_factory=lambda: int(_env("EBAY_DAILY_CAP", "1000")))
     sendgrid_api_key: str = field(default_factory=lambda: _env("SENDGRID_API_KEY"))
     mail_from: str = field(default_factory=lambda: _env("MAIL_FROM"))
     # The browser phone and demo endpoints. Turn off if the site is used beyond the demo.
@@ -85,6 +96,14 @@ class Settings:
     @property
     def twilio_ready(self) -> bool:
         return bool(self.twilio_account_sid and self.twilio_auth_token and self.twilio_number)
+
+    @property
+    def places_ready(self) -> bool:
+        return bool(self.google_maps_api_key)
+
+    @property
+    def ebay_ready(self) -> bool:
+        return bool(self.ebay_client_id and self.ebay_client_secret)
 
     @property
     def mail_ready(self) -> bool:
