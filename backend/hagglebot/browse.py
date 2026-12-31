@@ -129,7 +129,10 @@ class Browse:
                 place += 1
                 question = f"Number {place + 1}: {describe(ours[place])} Them, or the next one?"
                 continue
-            if picked is None and not (yes_or_no(answer) or re.search(r"\bhaggle|them\b", answer)):
+            if picked is None and not (
+                yes_or_no(answer)
+                or re.search(r"\b(?:haggle|them|that one|this one)\b", answer, re.IGNORECASE)
+            ):
                 question = "Say yes to haggle with them, or next to hear another."
                 continue
             wanted = ours[place if picked is None else picked]

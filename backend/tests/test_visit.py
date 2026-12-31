@@ -115,6 +115,31 @@ def test_corrections_and_silly_amounts_are_caught():
 def test_results_can_be_picked_by_number():
     assert chosen("the second one", 3) == 1 and chosen("number three", 3) == 2
     assert chosen("the third", 2) is None and chosen("two hours", 3) is None
+    assert chosen("one", 3) == chosen("number one please", 3) == chosen("the first one", 3) == 0
+
+
+@pytest.mark.parametrize(
+    "words", ["the next one", "next one please", "that one", "no, the other one", "not this one"]
+)
+def test_one_is_not_always_a_number(words):
+    """We ask "them, or the next one?", so people say those very words back."""
+    assert chosen(words, 3) is None
+
+
+async def test_the_next_one_is_not_the_first_one(deals):
+    add(deals, service(price_minor=12_000, floor_minor=9_000), "Good")
+    add(deals, service(price_minor=14_000), "Dear")
+    customer = add(deals, request(hands_off=False))
+    line = await ring(
+        deals,
+        ("Hagglebot", customer.person.code),
+        ("Welcome back", "search"),
+        ("Shall I haggle with them", "the next one"),
+        ("Number 2", "that one"),
+        ("Do you accept", "yes"),
+    )
+    await line.until("order code")
+    assert [d.people["seller"].name for d in deals.market.orders(customer)] == ["Dear"]
 
 
 # Whole calls

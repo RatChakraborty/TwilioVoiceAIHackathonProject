@@ -439,6 +439,10 @@ PICK = re.compile(
     rf"\b(?:the |number |option )*(?P<which>{'|'.join(ORDINALS)}|one|two|three|1|2|3)\b(?! (?:hour|day|week))",
     re.IGNORECASE,
 )
+# In "the next one" and "that one", one isn't a number.
+NOT_A_NUMBER = re.compile(
+    r"(?<!number )(?<!option )(?<!^)\bone\b|^\W*one (?:after|more|of)\b", re.IGNORECASE
+)
 NEXT = re.compile(
     r"\b(?:next|another|more|else|others?|skip|keep (?:going|looking)|go on)\b", re.IGNORECASE
 )
@@ -453,7 +457,7 @@ STOP = re.compile(
 
 def chosen(text: str, shown: int) -> int | None:
     """The place on the list that someone picked out loud, starting at 0."""
-    found = PICK.search(text)
+    found = PICK.search(NOT_A_NUMBER.sub(" ", text.strip()))
     if not found:
         return None
     word = found["which"].lower()

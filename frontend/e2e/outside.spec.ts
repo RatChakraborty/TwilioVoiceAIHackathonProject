@@ -111,3 +111,36 @@ test("the privacy page names everyone who gets data", async ({ browser }) => {
   for (const name of ["Twilio", "Stripe", "Google Maps", "eBay"])
     await expect(page.locator("main").getByText(name).first()).toBeVisible();
 });
+
+test("the next one on a call is never the first one", async ({ browser }) => {
+  const page = await person(browser);
+  await page.goto("/#/services");
+  await page.getByText("Do it by voice").click();
+  const said = page.locator(".said").last();
+  const say = async (words: string) => {
+    await page.getByLabel("Type instead of talking").fill(words);
+    await page.getByRole("button", { name: "Send" }).click();
+  };
+  await expect(said).toContainText("Say browse");
+  await say("browse deep cleaning in Pittsburgh");
+  await expect(said).toContainText("I can haggle with");
+  await say("the next one");
+  await expect(said).toContainText("Number 2");
+});
+
+test("a search that fails can be tried again, and a missing number is explained", async ({ browser }) => {
+  const page = await person(browser);
+  await connected(page);
+  await page.route("**/api/outside/items", (route) =>
+    route.fulfill({ status: 409, json: { detail: "eBay isn't answering right now. Please try again later." } }),
+  );
+  await page.route("**/api/outside/places/number", (route) => route.fulfill({ json: { number: "" } }));
+  await page.goto("/#/services");
+  await search(page, "buy a road bike");
+  await expect(page.getByRole("alert")).toContainText("eBay isn't answering");
+  await page.getByText("Hire someone").click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await search(page, "deep clean in Pittsburgh for 150");
+  await page.getByRole("button", { name: "Show number" }).first().click();
+  await expect(page.getByText("No number listed")).toBeVisible();
+});

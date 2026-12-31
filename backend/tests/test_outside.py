@@ -433,3 +433,222 @@ async def test_who_is_calling_is_the_first_thing_said(deals):
     await line.until("an AI that haggles")
     assert "an AI that haggles" in line.said[0]
     await line.call.closed()
+
+
+# More of what callers do, one row per way through a browse
+
+
+BROWSES = {
+    "hearing them all, again, and picking by place": [
+        ("say browse", "browse deep cleaning in Pittsburgh"),
+        ("Shall I haggle with them, go on", "say that again"),
+        ("Shall I haggle with them, go on", "hmm"),
+        ("Say yes to haggle", "the next one"),
+        ("Number 2: Ann", "next"),
+        ("aren't on Hagglebot", "sorry, say that again"),
+        ("Pipe Pros 1", "hmm"),
+        ("Say yes for the number of Pipe Pros 1", "the second one"),
+        ("The number for Pipe Pros 2", "goodbye"),
+    ],
+    "the cheapest of ours": [
+        ("say browse", "browse deep cleaning in Pittsburgh"),
+        ("Shall I haggle with them, go on", "next"),
+        ("Number 2: Ann", "the cheapest one"),
+        ("so I can haggle with Bob", ""),
+    ],
+    "changing the search while hearing ours": [
+        ("say browse", "browse deep cleaning in Pittsburgh"),
+        ("Shall I haggle with them, go on", "look for a plumber in Pittsburgh"),
+        ("aren't on Hagglebot", "not now"),
+    ],
+    "from help to buying": [
+        ("say browse", "browse"),
+        ("What kind of help", "I want to buy a lamp"),
+        ("These are on eBay", "that's all"),
+    ],
+    "to the end of the eBay list": [
+        ("say browse", "I want to buy a road bike"),
+        ("These are on eBay", "say that again"),
+        ("Road bike 1", "hmm"),
+        ("Say yes for the item number", "next"),
+        ("Number 2: Road bike 2", "the next one"),
+        ("Number 3: Road bike 3", "next"),
+        ("That was the last one", "no"),
+    ],
+    "to the end of the local list": [
+        ("say browse", "local plumbers in Pittsburgh"),
+        ("aren't on Hagglebot", "the next one"),
+        ("Number 2: Pipe Pros 2", "no"),
+        ("That was the last one", "find me a road bike to buy"),
+        ("These are on eBay", "bye"),
+    ],
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("turns", BROWSES.values(), ids=BROWSES)
+async def test_ways_through_a_browse(deals, turns):
+    add(deals, service(price_minor=13_000), "Ann")
+    add(
+        deals, service(price_minor=12_000, about="", where={"visit": 0}, when={"evening": 0}), "Bob"
+    )
+    goes_on = not turns[-1][1]
+    line = await ring(deals, *(turns[:-1] if goes_on else turns))
+    await line.until(turns[-1][0] if goes_on else None)
+    await line.call.closed()
+
+
+@pytest.mark.parametrize(
+    "turns",
+    [
+        [("say browse", "local plumbers in Pittsburgh"), ("Google Maps isn't answering", "bye")],
+        [("say browse", "buy a road bike"), ("eBay isn't answering", "bye")],
+    ],
+)
+async def test_an_outage_is_explained_on_the_call(deals, world, turns):
+    world.down = True
+    line = await ring(deals, *turns)
+    await line.until()
+
+
+async def test_an_outage_leaves_our_own_providers_working(deals, world):
+    world.down = True
+    add(deals, service(), "Ann")
+    turns = [("say browse", "browse deep cleaning in Pittsburgh"), ("Ann", "bye")]
+    line = await ring(deals, *turns)
+    await line.until()
+    assert "Google" not in " ".join(line.said)
+
+
+async def test_missing_numbers_and_empty_searches_are_explained(deals, world):
+    world.phone, world.items = "", []
+    line = await ring(
+        deals,
+        ("say browse", "local plumbers in Pittsburgh"),
+        ("Want their number", "yes"),
+        ("no number for Pipe Pros 1", "look for a used road bike under 50"),
+        ("couldn't find that on eBay", "bye"),
+    )
+    await line.until()
+
+
+async def test_a_caller_can_say_no_to_being_put_through(tmp_path, deals):
+    phone = Phone(settings(tmp_path, outbound_calls=True), deals)
+    deals.connect_to = phone.connect_to
+    line = await ring(
+        deals,
+        ("say browse", "local plumbers in Pittsburgh"),
+        ("Want their number", "yes"),
+        ("Shall I put you through", "no thanks"),
+        ("Tell me what else", "bye"),
+    )
+    await line.until()
+    assert not phone.connections and not phone.placed
+
+
+async def test_without_keys_a_caller_never_hears_of_google_or_ebay(tmp_path):
+    made = Deals(settings(tmp_path), timing=QUICK)
+    made.market.profiles.clear()
+    turns = [
+        ("say browse", "browse plumbers in Pittsburgh"),
+        ("couldn't find anyone", "I want to buy a lamp"),
+        ("What city", "Pittsburgh"),
+        ("couldn't find anyone", "bye"),
+    ]
+    line = await ring(made, *turns)
+    await line.until()
+    assert not any(word in " ".join(line.said) for word in ("Google", "eBay"))
+    await made.close()
+
+
+# Rules that the rest of the code must keep
+
+
+async def test_neither_model_ever_sees_what_came_from_outside(deals, monkeypatch):
+    seen, watched = [], []
+
+    async def watch(*args, **more):
+        seen.append(repr((args, more)))
+
+    for model in (deals.model, deals.local):
+        for name in ("text", "json", "say", "answer", "pick", "hear"):
+            if hasattr(model, name):
+                monkeypatch.setattr(model, name, watch)
+                watched.append(name)
+    turns = [
+        ("say browse", "local plumbers in Pittsburgh"),
+        ("Want their number", "yes"),
+        ("Tell me what else", "I want to buy a road bike"),
+        ("These are on eBay", "bye"),
+    ]
+    line = await ring(deals, *turns)
+    await line.until()
+    assert seen == [] and len(watched) == 6
+
+
+@pytest.mark.parametrize("answer", [[], "no", {"places": None}, {"places": [{}]}])
+async def test_an_answer_in_the_wrong_shape_is_no_results(tmp_path, answer):
+    made = Outside(
+        settings(tmp_path, **KEYS), httpx.MockTransport(lambda _: httpx.Response(200, json=answer))
+    )
+    assert await made.places("Plumber", "plumbing", "Pittsburgh") == []
+    assert await made.listings("buy a lamp") == []
+
+
+def test_search_words_stay_out_of_the_web_librarys_log(client):
+    assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
+
+
+def test_twilio_listens_for_our_words_and_reports_back(tmp_path):
+    config = settings(tmp_path)
+    twiml = Phone(config, Deals(config)).answer()
+    assert 'hints="' in twiml and "Plumbing" in twiml and "browse" in twiml
+    assert 'action="https://haggle.test/voice/after"' in twiml and 'name="called"' not in twiml
+
+
+def test_a_signed_ticket_puts_the_caller_through_once(tmp_path, world):
+    config = settings(tmp_path, outbound_calls=True, **KEYS)
+    made = create_app(config, Deals(config, timing=QUICK, outside=outside(tmp_path, world)))
+    url = "https://haggle.test/voice/after"
+    form = {"HandoffData": made.state.deals.connect_to("+14125550142")}
+    signed = {"X-Twilio-Signature": RequestValidator(AUTH).compute_signature(url, form)}
+    with TestClient(made) as web:
+        assert "+14125550142" in web.post("/voice/after", data=form, headers=signed).text
+        assert "Dial" not in web.post("/voice/after", data=form, headers=signed).text
+
+
+async def test_permission_to_call_lasts_through_a_restart(tmp_path):
+    config = settings(tmp_path, database_path=str(tmp_path / "deals.db"))
+    first = Deals(config, timing=QUICK)
+    pat = add(first, service(), "Pat", phone="+14125550123", may_call=True)
+    await first.close()
+    second = Deals(config, timing=QUICK)
+    await second.restore()
+    again = second.market.profiles[pat.id]
+    assert again.person.may_call
+    second.stop_calls("+14125550123")
+    await second.close()
+    third = Deals(config, timing=QUICK)
+    await third.restore()
+    assert not third.market.profiles[pat.id].person.may_call
+    await third.close()
+
+
+async def test_no_result_call_without_permission(tmp_path):
+    sent = []
+
+    def twilio(asked):
+        sent.append(asked)
+        return httpx.Response(201, json={})
+
+    config = settings(tmp_path, outbound_calls=True)
+    made = Deals(config, timing=QUICK)
+    phone = Phone(config, made, httpx.MockTransport(twilio))
+    deal = made.create_practice("couch")
+    deal.people["buyer"].phone = "+14125550123"
+    await phone.ring_with_result(deal, "buyer")
+    await phone.ring_to_join(deal, "buyer")
+    assert sent == []
+    deal.people["buyer"].may_call = True
+    await phone.ring_with_result(deal, "buyer")
+    assert len(sent) == 1
+    await made.close()
