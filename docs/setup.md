@@ -9,6 +9,8 @@ Keep keys in `.env` or your host's settings. Never commit them or paste them int
 | Twilio | Upgraded account, one US number, Conversation Relay turned on | `TWILIO_*` |
 | Our own model | No account. `python -m hagglebot.get_model` downloads it, about 640 MB | `LOCAL_MODEL_PATH` |
 | Stripe | The **test** secret key, starting `sk_test_` | `STRIPE_SECRET_KEY` |
+| Google Maps, optional | API key limited to **Places API (New)** | `GOOGLE_MAPS_API_KEY` |
+| eBay, optional | App ID and Cert ID from a developer account | `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET` |
 | SendGrid | API key that can send mail, and one verified sender | `SENDGRID_API_KEY`, `MAIL_FROM` |
 
 Conversation Relay needs the AI features addendum accepted in the Twilio console, under Voice
@@ -55,6 +57,27 @@ two controls.
   `https://YOUR-ADDRESS/stripe/webhook`, and put its signing secret in `STRIPE_WEBHOOK_SECRET`. It covers
   buyers who close the tab after paying.
 - Without a mail account, emails are saved as files in `data/outbox`.
+
+## Google Maps and eBay
+
+Without keys, both searches stay hidden and everything else works.
+
+**Google Maps.** Create a project in Google Cloud, turn on billing and **Places API (New)**, and restrict the key to that API. Set
+a daily quota and a budget alert there too, because our own daily limits start again when the server restarts. Before
+the site is public:
+
+- Google wants its logo beside results that have no map, and allows its name in text only where space is tight. We show
+  the text. Download the logo from Google's Places API policies page and put it in `PlaceList` in `Outside.tsx`.
+- Read the current Google Maps Platform terms. Results may not be stored, apart from place IDs, and we store neither.
+
+**eBay.** A new account gets test keys straight away. They search eBay's test site, which has made-up listings, and the page
+says so. Real listings need eBay's approval for its Buy APIs. After that, use the production keys and set
+`EBAY_SANDBOX=false`. When eBay asks about account deletion notices, answer that you don't store eBay data. Its licence
+rules out using its content to suggest or model prices and mixing it with other listings, so don't add eBay prices to the
+selling page.
+
+**Calls.** With `ENABLE_OUTBOUND_CALLS=true`, a caller can be put through to a business. That's a second paid call leg of up to
+15 minutes, and it counts toward `OUTBOUND_DAILY_CAP`.
 
 ## Real money
 

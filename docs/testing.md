@@ -386,6 +386,22 @@ terms by email, then a cancellation email. Neither page or call reveals the othe
 **If it mishears a price, day or place:** write down what you said and what it read back. These answers are read by
 written rules, so each one is a small fix.
 
+### Browsing, Google Maps and eBay
+
+`docs/setup.md` covers the keys. The first two steps need none.
+
+1. Call and say "browse deep cleaning in Pittsburgh". You should hear our own providers.
+2. Say "look for a plumber in Pittsburgh" partway through. It should start the new search.
+3. With a Google key, say "skip to local businesses", then ask for a number. Check it against the business's website.
+4. With outbound calls on, say yes to being put through. **Use a business run by someone you know and tell them first.** Our
+   AI should be gone before they answer.
+5. With eBay keys, say "buy a used road bike under 300", then "what's the cheapest".
+6. Call back, say "stop calling me", and check that no more calls come.
+
+- [ ] Browsing finds our providers and local businesses
+- [ ] Being put through works, with no AI on the line
+- [ ] "Stop calling me" works
+
 ### SendGrid
 
 Create an account at https://sendgrid.com, verify a single sender address, and make an API key that can

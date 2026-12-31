@@ -53,6 +53,11 @@ for 35, the days and places for 15, and the provider's record of finished and ca
 inside the budget come first, and real providers come before samples. A provider's lowest price never affects the
 order, and a provider never sees a customer's budget.
 
+**Looking further.** Say "browse" on a call, or search on the page, to look around without a profile. With a Google Maps key, local
+businesses that haven't joined are listed after our own providers. Your agent can't haggle with them, but it reads
+out a number or puts you through, and then you do the talking. With an eBay key you can also search for something to
+buy. Both only get the job or item and the place, never your budget, and we don't keep what they send back.
+
 **How the price stays fair.** If the agents agree on a price that leaves one side less than a quarter of the
 room between the two limits, the host moves it into the middle half of that room and says so. It never goes over
 the usual price, however large the budget is. Both people still have to say yes.

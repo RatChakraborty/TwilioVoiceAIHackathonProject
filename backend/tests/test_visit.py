@@ -46,6 +46,8 @@ async def ring(deals, *turns, ticket="", browser=False):
         except TimeoutError:
             pytest.fail(f"never heard {cue!r}: {line.said}")
         seen = len(line.said)
+        if "accept" in cue:
+            await asyncio.sleep(0.02)  # A yes sooner than anyone could react doesn't count.
         await line.send(type="prompt", voicePrompt=reply)
     return line
 

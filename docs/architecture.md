@@ -159,6 +159,19 @@ no budget and no sign that it changed anything.
 them if nobody fits. Otherwise it offers the next one after each haggle. Providers who want a say are never picked
 automatically. They get an email, and a call only on a number they have called from. One pair can haggle three times.
 
+**Beyond the marketplace.** `outside.py` asks Google Maps for local businesses and eBay for things to buy. It sends words from a
+known list of trades and the place, or the item's name. A budget is applied after the answer comes back. Results go
+straight to the caller or the page and are then gone. They skip the ranking, the database, the log and both models.
+Google is asked for a phone number only when someone wants that one. Each kind of search has a daily limit.
+
+**Browsing by voice.** `browse.py` runs when a caller says "browse" or asks for local businesses or something to buy. Conversation
+Relay's `hints` tell Twilio's speech recognition which trade words to expect. The browser phone also gets the results as
+data, so the page shows what is being read out. To put a caller through, we end our part of the call with a one-time
+ticket. Twilio posts it to `/voice/after`, which checks Twilio's signature and answers with a `<Dial>`.
+
+**Who we call.** Having called us isn't permission to call back. Phone sign-ups are asked, `ring_to_join` and
+`ring_with_result` check the answer, and "stop calling me" clears it for that number everywhere.
+
 **Evening out.** If agents agree on a service price that leaves one side under a quarter of the joint gain,
 `Table._even_out` moves it to a varied spot in the middle half before anyone approves. Both limits still hold.
 

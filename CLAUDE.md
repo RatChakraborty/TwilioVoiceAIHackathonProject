@@ -27,6 +27,10 @@ carries over PACT's principles and keeps compatible field names so the two can m
 11. A provider's lowest price never affects search results, and a provider never sees a customer's budget or any sign
     of it. Real people rank before samples.
 12. Either side can cancel. A paid order is refunded once, in full. After the free period the provider has to agree.
+13. What Google Maps and eBay return is shown once, credited, and kept apart from our own providers. It is never stored,
+    logged, given to a model, or used to set or suggest a price. They are sent only the job or item and the place.
+14. Our AI only calls people who said it may. It never calls a business found on Google Maps. A caller can be put
+    through, and then does the talking.
 
 ## Commands
 
