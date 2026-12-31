@@ -22,6 +22,8 @@ class Person:
     email: str = ""
     # A number that this person called from or asked to be called on. We may ring it.
     phone: str = ""
+    # They said our AI may call that number. Calling us once doesn't count as a yes.
+    may_call: bool = False
     # Opens this person's private page.
     token: str = field(default_factory=new_token)
     # Keyed in on the phone. Short, so guesses are limited per call and codes die with the deal.

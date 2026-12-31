@@ -19,6 +19,11 @@ NUMBER = re.compile(r"\+1[2-9]\d{2}[2-9]\d{6}")
 # Each agent gets its own voice by using a different English locale, set up in the TwiML.
 VOICE_LANG: dict[Role, str] = {"buyer": "en-US", "seller": "en-GB"}
 
+
+class CallError(Exception):
+    """Why a call can't be made. Safe to show to the person."""
+
+
 Send = Callable[[dict], Awaitable[None]]
 
 
@@ -119,6 +124,7 @@ class Leg:
         self.open = False
         self._played.set()
 
-    async def hang_up(self) -> None:
-        await self.send({"type": "end"})
+    async def hang_up(self, handoff: str = "") -> None:
+        """End our part of the call. Twilio hands `handoff` back to us and asks what to do next."""
+        await self.send({"type": "end"} | ({"handoffData": handoff} if handoff else {}))
         self.close()

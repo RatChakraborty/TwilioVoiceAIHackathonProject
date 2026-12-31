@@ -451,7 +451,7 @@ def test_the_web_api_from_search_to_refund(client):  # noqa: F811
     deal = client.post("/api/market/me/next", json={}, headers=auth(token)).json()
     for _ in range(200):
         orders = client.get("/api/market/me", headers=auth(token)).json()["orders"]
-        if orders[0]["price_minor"]:
+        if orders[0]["status"] == "PAID":
             break
         time.sleep(0.02)
     assert orders[0]["status"] == "PAID" and orders[0]["simulated"]
@@ -471,14 +471,14 @@ def test_bad_profiles_are_refused_with_a_reason(client):  # noqa: F811
     assert refused.status_code == 409 and "usual price" in refused.json()["detail"]
 
 
-async def test_someone_who_wants_a_say_is_called_on_the_number_they_called_from(deals):
+async def test_someone_who_wants_a_say_is_called_if_they_said_we_may(deals):
     rung = []
 
     async def ring(deal, role):
         rung.append((deal.id, role))
 
     deals.call_to_join = ring
-    asker = add(deals, service(ask_first=True), "Pat", phone="+14125550123")
+    asker = add(deals, service(ask_first=True), "Pat", phone="+14125550123", may_call=True)
     # A number typed on the web is only passed on after a deal, and never rung.
     typed = add(deals, service(ask_first=True), "Lee", contact="+14125550124")
     first = await deals.market.connect(add(deals, request()), asker.id)

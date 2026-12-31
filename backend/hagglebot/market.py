@@ -167,9 +167,11 @@ class Marketplace:
             "too_dear": self._too_dear(request),
         }
 
-    def browse(self, text: str) -> dict:
+    def browse(self, text: str, area: str = "") -> dict:
         """A search in plain words, with no profile. Tells the page what it understood."""
         heard = understand(text)
+        if area:
+            heard["area"] = area
         fields = {k: v for k, v in heard.items() if k != "budget_minor"}
         fields["need"] = heard.get("need", "") if len(heard.get("need", "")) > 2 else text[:160]
         request = Request(
@@ -303,6 +305,7 @@ class Marketplace:
             name=one.name,
             email=one.email,
             phone=one.phone,
+            may_call=one.may_call,
             contact=one.contact or one.phone,
             simulated=one.simulated,
             account_id=one.account_id,
@@ -330,7 +333,7 @@ class Marketplace:
             )
             if one.person.email:
                 await self.deals.mailer.send(one.person.email, *words)
-            if one.person.phone and self.deals.call_to_join:
+            if one.person.may_call and one.person.phone and self.deals.call_to_join:
                 self.deals.keep(asyncio.create_task(self.deals.call_to_join(deal, role)))
 
     def next_up(self, customer: Profile) -> tuple[Profile, Match] | None:

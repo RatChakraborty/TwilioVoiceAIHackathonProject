@@ -101,6 +101,8 @@ class Form:
         self.name = ""
         self.confirmed = False
         self.trouble = ""
+        # On a real call, the number they called from is how the other side reaches them.
+        self.shares_number = False
 
     @property
     def step(self) -> str:
@@ -170,6 +172,8 @@ class Form:
             line += f" I'll bring up that {join([to_client(p) for p in self.say], 'and that')}."
         if self.keep:
             line += f" I'll keep quiet that {join([to_client(p) for p in self.keep], 'and that')}."
+        if self.shares_number:
+            line += " They get this phone number once you both agree."
         return line
 
 

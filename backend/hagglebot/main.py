@@ -19,15 +19,18 @@ from .custom import TermError, TermInput, build_issues, check_claims, check_publ
 from .deals import Deal, Deals, Payment, valid_email
 from .domain import MAX_MINOR, Listing, Mandate, Role, Style
 from .handoff import HandoffError
+from .outside import OutsideError
 from .payments import PaymentError, webhook_is_genuine
 from .people import Person, Profile
 from .phone import CallError, Phone, router
 from .points import tidy
 from .samples import SAMPLES
-from .services import TRADES, Request, Service
+from .services import TRADES, Request, Service, understand
 from .table import TableError
 
 logging.basicConfig(level=logging.INFO)
+# It logs full addresses, which hold search words and account numbers.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
 
@@ -84,6 +87,14 @@ class SearchInput(Input):
     text: str = Field(min_length=3, max_length=300)
 
 
+class LookInput(SearchInput):
+    area: str = Field(default="", max_length=60)
+
+
+class PlaceInput(Input):
+    id: str = Field(max_length=300)
+
+
 class PickInput(Input):
     id: str = Field(max_length=40)
 
@@ -126,6 +137,7 @@ def create_app(settings: Settings | None = None, deals: Deals | None = None) -> 
     if phone.can_call:
         deals.call_with_result = phone.ring_with_result
         deals.call_to_join = phone.ring_to_join
+        deals.connect_to = phone.connect_to
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -144,6 +156,7 @@ def create_app(settings: Settings | None = None, deals: Deals | None = None) -> 
     @app.exception_handler(PaymentError)
     @app.exception_handler(HandoffError)
     @app.exception_handler(CallError)
+    @app.exception_handler(OutsideError)
     async def refused(request: HttpRequest, error: Exception):
         return JSONResponse({"detail": str(error)}, status_code=409)
 
@@ -183,6 +196,9 @@ def create_app(settings: Settings | None = None, deals: Deals | None = None) -> 
             "email": settings.mail_ready,
             "model": settings.llm_ready,
             "private_whispers": deals.local.ready,
+            "places": deals.outside.has_places,
+            "items": deals.outside.has_items,
+            "items_are_tests": settings.ebay_sandbox,
             "samples": {k: make()[0].model_dump() for k, make in SAMPLES.items()},
             "trades": {k: name for k, (name, _) in TRADES.items()},
         }
@@ -215,6 +231,25 @@ def create_app(settings: Settings | None = None, deals: Deals | None = None) -> 
     async def search(data: SearchInput):
         """Look around in plain words, without a profile."""
         return market.browse(data.text)
+
+    # Beyond the marketplace. Separate from our own search, so a slow answer holds nothing up.
+
+    @app.post("/api/outside/places")
+    async def places(data: LookInput):
+        heard = understand(data.text)
+        area = data.area.strip() or heard.get("area", "")
+        if heard.get("where") == ["remote"]:
+            return {"places": [], "needs_area": False}
+        found = await deals.outside.places(heard.get("need", ""), heard.get("trade", ""), area)
+        return {"places": found, "needs_area": not area}
+
+    @app.post("/api/outside/places/number")
+    async def place_number(data: PlaceInput):
+        return {"number": await deals.outside.number(data.id)}
+
+    @app.post("/api/outside/items")
+    async def items(data: SearchInput):
+        return {"items": await deals.outside.listings(data.text)}
 
     @app.post("/api/market/profiles", status_code=201)
     async def join(data: ProfileInput):
@@ -395,6 +430,7 @@ def create_app(settings: Settings | None = None, deals: Deals | None = None) -> 
     async def call_me(data: CallInput, who: Me):
         deal, role = who
         deal.people[role].phone = data.phone.strip()
+        deal.people[role].may_call = True
         await phone.ring(deal, role)
         return {"calling": True}
 

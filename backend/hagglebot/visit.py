@@ -4,6 +4,7 @@ import logging
 import re
 from typing import TYPE_CHECKING
 
+from .browse import Browse
 from .custom import TermError
 from .deals import FINISHED, Deal
 from .desk import (
@@ -23,6 +24,7 @@ from .desk import (
 from .domain import Role, describe_package, dollars
 from .handoff import HandoffError
 from .listen import HANDS_OFF
+from .outside import OutsideError
 from .payments import PaymentError
 from .people import Person, Profile
 from .services import money_in
@@ -48,11 +50,14 @@ MOST_MISSES = 4
 
 
 class Visit:
+    BYE = BYE
+
     def __init__(self, call: "Call"):
         self.call = call
         self.deals = call.deals
         self.market = call.deals.market
         self.leg = call.leg
+        self.browse = Browse(self)
 
     async def ask(self, text: str) -> str:
         await self.leg.say(text)
@@ -68,7 +73,9 @@ class Visit:
 
     # Signing up
 
-    async def sign_up(self, form: Form) -> None:
+    async def sign_up(self, form: Form, wanted: str = "") -> None:
+        """Fill in a profile. `wanted` is a provider the caller has already picked."""
+        form.shares_number = bool(self.call.number)
         text = form.question()
         misses = 0
         while not form.confirmed:
@@ -93,9 +100,23 @@ class Visit:
                 f"You're in the marketplace. Your code is {spell(profile.person.code)}. "
                 f"Key it in any time to hear your orders. Again, that's {spell(profile.person.code)}."
             )
+            if form.known["alone"] is False:
+                await self._may_we_call(profile, "a customer picks you")
             await self.customers(profile)
+        elif wanted and any(p.id == wanted for p, _ in self.market.ranked(profile.request)):
+            await self._haggle_with(profile, wanted)
         else:
             await self.providers(profile)
+
+    async def _may_we_call(self, profile: Profile, when: str) -> None:
+        """Having called us doesn't mean that our AI may call back, so ask."""
+        person = profile.person
+        if not person.phone or person.may_call:
+            return
+        person.may_call = await self.choice(
+            f"May I call this number, with this AI voice, when {when}? You can stop it any time."
+        )
+        self.market.save(profile)
 
     def _online(self) -> str:
         return "You can also fill it in on our website."
@@ -161,6 +182,7 @@ class Visit:
         if not up:
             await self._nobody(profile, 0)
             return
+        await self._may_we_call(profile, "it's settled, in case you hang up")
         name = up[0].person.name or up[0].service.title
         await self.leg.tell(f"I'll start with {name}, and work down the list until one fits.")
         await self._haggle_with(profile, up[0].id)
@@ -204,6 +226,8 @@ class Visit:
         await self._haggle_with(profile, up[0].id)
 
     async def _nobody(self, profile: Profile, too_dear: int) -> None:
+        if await self._local_instead(profile, too_dear):
+            return
         tried = bool(profile.tried)
         line = (
             "That was everyone who fits, and nobody could meet you. "
@@ -220,10 +244,33 @@ class Visit:
             ):
                 profile.request.open = True
                 self.market.save(profile)
+                await self._may_we_call(profile, "a provider wants the job")
                 line = "Your request is open. "
             else:
                 line = ""
         await self._goodbye(profile, line)
+
+    async def _local_instead(self, profile: Profile, too_dear: int) -> bool:
+        """With nobody left on Hagglebot, offer businesses from Google Maps. True if the caller took them."""
+        request = profile.request
+        if request.where == ["remote"] or not self.deals.outside.has_places:
+            return False
+        try:
+            places = await self.deals.outside.places(request.need, request.trade, request.area)
+        except OutsideError:
+            return False
+        if not places:
+            return False
+        await self.call.show({"places": places})
+        dear = f"{too_dear} on Hagglebot cost well over your budget. " if too_dear else ""
+        some = "Nobody else" if profile.tried else "Nobody"
+        if not await self.choice(
+            f"{some} on Hagglebot fits. {dear}Google Maps lists {len(places)} local businesses. Want to hear them?"
+        ):
+            return False
+        if again := await self.browse.local(places):
+            await self.browse.start(again)
+        return True
 
     async def _goodbye(self, profile: Profile, line: str = "") -> None:
         code = spell(profile.person.code)

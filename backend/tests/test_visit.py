@@ -38,10 +38,13 @@ async def ring(deals, *turns, ticket="", browser=False):
     await line.send(type="setup", **setup)
     seen = 0
     for cue, reply in turns:
-        async with asyncio.timeout(5):
-            while not any(cue in s for s in line.said[seen:]):
-                assert not line.ended, line.said
-                await asyncio.sleep(0.002)
+        try:
+            async with asyncio.timeout(5):
+                while not any(cue in s for s in line.said[seen:]):
+                    assert not line.ended, line.said
+                    await asyncio.sleep(0.002)
+        except TimeoutError:
+            pytest.fail(f"never heard {cue!r}: {line.said}")
         seen = len(line.said)
         await line.send(type="prompt", voicePrompt=reply)
     return line
@@ -178,8 +181,10 @@ async def test_when_nobody_fits_the_request_can_be_opened_to_providers(deals):
         ("what name", "Lee"),
         ("Right?", "yes"),
         ("let providers find you", "yes"),
+        ("May I call this number", "yes"),
     )
     await line.until("Goodbye")
+    assert all(p.person.may_call for p in deals.market.profiles.values())
     provider = add(deals, service(title="Plumbing repairs", about=""))
     assert [c["need"] for c in deals.market.find_customers(provider)] == [
         "Plumber for a leaking sink"

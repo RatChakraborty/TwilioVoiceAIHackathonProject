@@ -15,9 +15,13 @@ from .visit import Visit
 
 log = logging.getLogger(__name__)
 
+STOP_CALLS = re.compile(
+    r"\b(?:stop|quit|don't|do not|never) (?:calling|call|phoning|ringing)(?: me)?\b", re.IGNORECASE
+)
+CALLED = "Hi, this is Hagglebot, an AI that haggles, with the call you asked for."
 WELCOME = (
-    "Hi, I'm Hagglebot, an AI that haggles. Tell me what you need or offer, "
-    "key in your code, or say practice or challenge."
+    "Hi, I'm Hagglebot, an AI that haggles. Say what you need or offer, key in a code, "
+    "or say browse, practice or challenge."
 )
 BUSY = "Hi, this is Hagglebot. Every table is busy right now. Please call back in a few minutes."
 WHO_TALKS = (
@@ -63,6 +67,8 @@ class Call:
         self.worker: asyncio.Task | None = None
         # The number they called from. The browser phone has none.
         self.number = ""
+        # We called them, so they need to hear who this is.
+        self.called = False
         self.wanted_digits = 6
         self.clock: asyncio.Timeout | None = None
         self.extra_time = 3
@@ -75,6 +81,7 @@ class Call:
                 if not self.browser and NUMBER.fullmatch(str(message.get("from", ""))):
                     self.number = message["from"]
                 ticket = str((message.get("customParameters") or {}).get("ticket", ""))
+                self.called = bool((message.get("customParameters") or {}).get("called"))
                 self.worker = asyncio.create_task(self._work(ticket))
         elif kind == "prompt":
             text = str(message.get("voicePrompt", "")).strip()
@@ -133,6 +140,16 @@ class Call:
             limit = self.deals.settings.max_call_seconds
             self.clock.reschedule(asyncio.get_running_loop().time() + limit)
 
+    @property
+    def can_connect(self) -> bool:
+        """Whether this caller can be put through to a business."""
+        return not self.browser and self.deals.connect_to is not None
+
+    async def show(self, results: dict) -> None:
+        """Put search results on the browser phone's page while they're read out."""
+        if self.browser:
+            await self.leg.send({"type": "found", **results})
+
     async def show_page(self, profile: Profile) -> None:
         """Hand the browser phone a link to the page for what was just said."""
         if self.browser:
@@ -175,6 +192,8 @@ class Call:
             if isinstance(found, str):
                 await self.leg.hang_up()
                 return
+        if self.called:
+            await self.leg.tell(CALLED)
         if found is None:
             await self.leg.tell("I couldn't find that deal. Please check the link and try again.")
             await self.leg.hang_up()
@@ -201,8 +220,13 @@ class Call:
 
     async def _marketplace(self, visit: Visit) -> None:
         """The browser's way in, with no deal and no code."""
-        await self.leg.say("Hi, I'm Hagglebot. What service do you need, or what do you offer?")
+        await self.leg.say(
+            "Hi, I'm Hagglebot. What service do you need, or what do you offer? Say browse to look around."
+        )
         text, _ = await self.inbox.get()
+        if visit.browse.suits(text):
+            await visit.browse.start(text)
+            return
         await visit.sign_up(
             ProviderForm(text) if side_of(text) == "provider" else CustomerForm(text)
         )
@@ -217,6 +241,13 @@ class Call:
                 return found
             if len(code) == 6 and (member := self.deals.market.by_code(code)):
                 await visit.back(member)
+                return "served"
+            if STOP_CALLS.search(text):
+                self.deals.stop_calls(self.number)
+                await self.leg.tell("Okay, I won't call this number again. Goodbye.")
+                return "served"
+            if visit.browse.suits(text):
+                await visit.browse.start(text)
                 return "served"
             if side := side_of(text):
                 await visit.sign_up(

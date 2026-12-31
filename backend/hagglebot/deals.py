@@ -20,6 +20,7 @@ from .llm import Model
 from .local_model import LocalModel
 from .mailer import ADDRESS, Mailer, compose, compose_closing, notice
 from .market import Marketplace
+from .outside import Outside
 from .payments import Hold, PaymentError, Payments, SimulatedPayments, StripePayments
 from .people import Person, new_code
 from .points import problem
@@ -98,6 +99,7 @@ class Deals:
         mailer: Mailer | None = None,
         store: Store | None = None,
         timing: Timing | None = None,
+        outside: Outside | None = None,
     ):
         self.settings = settings
         self.model = model or Model(settings)
@@ -120,6 +122,9 @@ class Deals:
         self.call_with_result: Callable | None = None
         # The same, for someone who wants to be on the line when a marketplace match comes in.
         self.call_to_join: Callable | None = None
+        # Set by the phone layer too. Gives a one-time ticket for putting a caller through to a business.
+        self.connect_to: Callable | None = None
+        self.outside = outside or Outside(settings)
         self._tasks: set[asyncio.Task] = set()
         # Haggles that are running, and the ones that are ready and wait for a free table.
         self.live: set[str] = set()
@@ -673,10 +678,27 @@ class Deals:
             return
         for role, person in deal.people.items():
             leg = deal.room.legs.get(role) if deal.room else None
-            if person.phone and deal.table.mandates[role].auto_close and not (leg and leg.open):
+            if (
+                person.may_call
+                and person.phone
+                and deal.table.mandates[role].auto_close
+                and not (leg and leg.open)
+            ):
                 task = asyncio.create_task(self.call_with_result(deal, role))
                 self._tasks.add(task)
                 task.add_done_callback(self._tasks.discard)
+
+    def stop_calls(self, number: str) -> None:
+        """Someone asked us not to call them. This covers every deal and profile with that number."""
+        for deal in self.deals.values():
+            for person in deal.people.values():
+                if person.phone == number and person.may_call:
+                    person.may_call = False
+                    self.save(deal)
+        for profile in self.market.profiles.values():
+            if profile.person.phone == number and profile.person.may_call:
+                profile.person.may_call = False
+                self.market.save(profile)
 
     # Watching
 
@@ -757,6 +779,7 @@ class Deals:
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
         await self.model.close()
+        await self.outside.close()
         self.store.close()
 
 
